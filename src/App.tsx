@@ -59,6 +59,7 @@ const AdminSiteStudio = lazy(() =>
 const AdminAgency = lazy(() =>
   import("./pages/AdminAgency").then((m) => ({ default: m.AdminAgency })),
 );
+const AdminRetornos = lazy(() => import("./pages/AdminRetornos").then((m) => ({ default: m.AdminRetornos })));
 const ConsultaSus = lazy(() => import("./pages/ConsultaSus").then((m) => ({ default: m.ConsultaSus })));
 const MeuPerfil = lazy(() => import("./pages/MeuPerfil").then((m) => ({ default: m.MeuPerfil })));
 const AdminPacientes = lazy(() =>
@@ -558,6 +559,7 @@ export const App: React.FC = () => {
           {route.section === "servicos" && <AdminServicos context={adminCtx} />}
           {route.section === "relatorios" && <AdminRelatorios context={adminCtx} />}
           {route.section === "bpa" && <AdminBpa context={adminCtx} />}
+          {route.section === "retornos" && <AdminRetornos context={adminCtx} accesses={accesses} />}
           {route.section === "contratos" && <AdminContratos context={adminCtx} soPaciente={space === "recepcao"} />}
           {route.section === "atendimentos" && <AdminAtendimentos context={adminCtx} space={space} accesses={accesses} />}
         </Suspense>

@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
+  Activity,
   AlertTriangle,
   ArrowLeft,
   Calendar,
@@ -57,6 +58,8 @@ import {
 import { accessesOf, canSeeClinical } from "../lib/spaces";
 import { SigtapPicker } from "./SigtapPicker";
 import { CidPicker } from "./CidPicker";
+import { PeriogramaPanel } from "./PeriogramaPanel";
+import { RECEITAS_ODONTO } from "../lib/receitas-odonto.mjs";
 
 interface PatientDetailPayload {
   clinic?: {
@@ -189,7 +192,7 @@ const STAGES = [
   { key: "retorno_vip", label: "Retorno VIP" },
 ];
 
-type DrawerTab = "folha" | "resumo" | "prontuario" | "exames" | "anexos" | "propostas" | "financeiro";
+type DrawerTab = "folha" | "resumo" | "prontuario" | "periograma" | "exames" | "anexos" | "propostas" | "financeiro";
 
 type DesfechoTipo = "liberar" | "retorno" | "encaminhar";
 
@@ -847,6 +850,8 @@ export const PatientDrawer360: React.FC<{
   );
 
   const clinical = canSeeClinical(accesses) && !data?.redacted;
+  // Periograma: na ficha de quem atende odontologia (pelo CBO/especialidade do profissional ou da clínica).
+  const odonto = specialtyKey === "odontologia" || /odont|dent/i.test(String(data?.clinic?.specialty || ""));
 
   const totalPaidCents = (data?.transactions || [])
     .filter((t) => t.type === "income" && t.status === "paid")
@@ -978,6 +983,17 @@ export const PatientDrawer360: React.FC<{
                 onClick={() => setTab("prontuario")}
               >
                 <Stethoscope size={14} /> Prontuário ({data?.notes?.length || 0})
+              </button>
+            )}
+            {clinical && odonto && (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={tab === "periograma"}
+                className={`p360-tab${tab === "periograma" ? " is-active" : ""}`}
+                onClick={() => setTab("periograma")}
+              >
+                <Activity size={14} /> Periograma
               </button>
             )}
             <button
@@ -1130,6 +1146,10 @@ export const PatientDrawer360: React.FC<{
                     onOpenTab={(t) => setTab(t)}
                     canEditProblems={canProblems}
                   />
+                )}
+
+                {tab === "periograma" && patient && clinical && odonto && (
+                  <PeriogramaPanel patientId={patient.id} patientName={patient.name} birthDate={patient.birthDate} canEdit={canProblems} />
                 )}
 
                 {tab === "exames" && patient && (
@@ -1888,14 +1908,48 @@ export const PatientDrawer360: React.FC<{
                           <span className="field-label" style={{ margin: 0 }}>
                             Prescrição estruturada (DCB/ANVISA · Receita Simples ou Controlada)
                           </span>
-                          <button
-                            type="button"
-                            className="btn btn-secondary btn-sm"
-                            onClick={() => setRxItems([...rxItems, emptyRxItem()])}
-                          >
-                            <Plus size={13} /> Item
-                          </button>
+                          <span style={{ display: "inline-flex", gap: 6, alignItems: "center" }}>
+                            {specialtyKey === "odontologia" && (
+                              <select
+                                className="input"
+                                style={{ height: 30, fontSize: 12.5, width: "auto", maxWidth: 260 }}
+                                aria-label="Modelos de receita odontológica"
+                                value=""
+                                onChange={(e) => {
+                                  const modelo = RECEITAS_ODONTO.find((m) => m.id === e.target.value);
+                                  if (!modelo) return;
+                                  // Troca a linha vazia pelo modelo; se já há remédio, acrescenta no fim.
+                                  const preenchidos = rxItems.filter((r) => (r.drug || "").trim());
+                                  setRxItems([...preenchidos, ...modelo.itens.map((it) => ({ ...emptyRxItem(), ...it }))]);
+                                  setDcbSuggestions({});
+                                }}
+                              >
+                                <option value="">Modelos odontológicos…</option>
+                                {Array.from(new Set(RECEITAS_ODONTO.map((m) => m.grupo))).map((g) => (
+                                  <optgroup key={g} label={g}>
+                                    {RECEITAS_ODONTO.filter((m) => m.grupo === g).map((m) => (
+                                      <option key={m.id} value={m.id} title={m.nota || ""}>
+                                        {m.titulo}
+                                      </option>
+                                    ))}
+                                  </optgroup>
+                                ))}
+                              </select>
+                            )}
+                            <button
+                              type="button"
+                              className="btn btn-secondary btn-sm"
+                              onClick={() => setRxItems([...rxItems, emptyRxItem()])}
+                            >
+                              <Plus size={13} /> Item
+                            </button>
+                          </span>
                         </div>
+                        {specialtyKey === "odontologia" && (
+                          <p className="p360-hint" style={{ margin: "0 0 6px" }}>
+                            Os modelos são ponto de partida: confira dose, alergias e interações do paciente antes de emitir. Antibiótico sai em receita de 2 vias (RDC 471/2021).
+                          </p>
+                        )}
                         {rxItems.map((rx, idx) => {
                           const suggestions = dcbSuggestions[idx] || [];
                           const isNotif = rx.prescriptionType === "notificacao_a" || rx.prescriptionType === "notificacao_b";
