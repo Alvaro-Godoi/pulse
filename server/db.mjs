@@ -589,6 +589,14 @@ export function openDatabase(dbPath = process.env.PULSO_DB_PATH || DEFAULT_DB_PA
   ensureColumn(db, "patients", "address_json", "TEXT NOT NULL DEFAULT '{}'");
   ensureColumn(db, "patients", "emergency_contact_json", "TEXT NOT NULL DEFAULT '{}'");
   ensurePatientIdentityGuards(db);
+  // Plano de tratamento: etapas, parcelas e andamento (server/plano-tratamento.mjs).
+  ensureColumn(db, "proposals", "stages_json", "TEXT NOT NULL DEFAULT '[]'");
+  ensureColumn(db, "proposals", "installments_count", "INTEGER NOT NULL DEFAULT 1");
+  ensureColumn(db, "proposals", "first_due_date", "TEXT DEFAULT NULL");
+  ensureColumn(db, "proposals", "payment_method", "TEXT NOT NULL DEFAULT 'pix'");
+  ensureColumn(db, "proposals", "treatment_status", "TEXT NOT NULL DEFAULT ''");
+  ensureColumn(db, "proposals", "treatment_started_at", "TEXT DEFAULT NULL");
+  ensureColumn(db, "proposals", "treatment_completed_at", "TEXT DEFAULT NULL");
   ensureColumn(db, "clinics", "cnes", "TEXT NOT NULL DEFAULT ''");
   ensureColumn(db, "clinics", "cnpj", "TEXT NOT NULL DEFAULT ''");
   ensureColumn(db, "clinics", "professional_scope", "TEXT NOT NULL DEFAULT 'clinic'");

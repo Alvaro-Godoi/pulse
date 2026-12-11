@@ -11,6 +11,7 @@ import {
 import { generateAppointmentIcs } from "./ics.mjs";
 import { generatePixQr } from "./pix.mjs";
 import { dispatchWebhookEvent } from "./webhooks.mjs";
+import { createPlanCharges, formatPlanFields, markTreatmentAccepted, upfrontCents } from "./plano-tratamento.mjs";
 import { describeIcpNotice, verifyDocumentSignature } from "./icp.mjs";
 
 const TZ_OFFSET = "-03:00";
@@ -1393,7 +1394,7 @@ export function createPublicRouter(db) {
         );
       }
 
-      const pixAmount = row.deposit_cents > 0 ? row.deposit_cents : row.final_cents;
+      const pixAmount = upfrontCents(row);
       let pix = null;
       if (pixAmount > 0 && row.clinic_pix_key) {
         const generated = await buildPixDetailsForClinic(
@@ -1430,7 +1431,7 @@ export function createPublicRouter(db) {
           token: row.token,
           title: row.title,
           summary: row.summary,
-          items: safeJsonParse(row.items_json, []),
+          ...formatPlanFields(row),
           totalCents: row.total_cents,
           discountCents: row.discount_cents,
           finalCents: row.final_cents,
@@ -1524,8 +1525,14 @@ export function createPublicRouter(db) {
       if (action !== "accept") {
         return res.status(400).json({ error: "Acao invalida.", code: "INVALID_ACTION" });
       }
+      if (row.status === "declined" || row.status === "draft") {
+        return res.status(409).json({
+          error: "Este orçamento não está mais disponível para aprovação. Fale com a clínica.",
+          code: "PROPOSAL_UNAVAILABLE",
+        });
+      }
 
-      const pixAmount = row.deposit_cents > 0 ? row.deposit_cents : row.final_cents;
+      const pixAmount = upfrontCents(row);
       let pix = null;
       if (pixAmount > 0 && row.clinic_pix_key) {
         pix = await buildPixDetailsForClinic(
@@ -1573,30 +1580,14 @@ export function createPublicRouter(db) {
           `).run(row.final_cents, JSON.stringify(history), nowIso, row.patient_id);
         }
 
-        const existingTx = db
-          .prepare("SELECT id FROM transactions WHERE proposal_id = ? LIMIT 1")
-          .get(row.id);
-        if (!existingTx && pixAmount > 0) {
-          db.prepare(`
-            INSERT INTO transactions (
-              id, clinic_id, patient_id, proposal_id, professional_id,
-              type, category, description, amount_cents, method, status,
-              pix_txid, pix_payload, due_date, created_at
-            ) VALUES (?, ?, ?, ?, ?, 'income', 'plano', ?, ?, 'pix', 'pending', ?, ?, ?, ?)
-          `).run(
-            makeId("tx"),
-            row.clinic_id,
-            row.patient_id,
-            row.id,
-            row.professional_id,
-            `Entrada Proposta · ${row.title} (${row.patient_name})`,
-            pixAmount,
-            pix?.txid || row.pix_txid || "",
-            pix?.payload || row.pix_payload || "",
-            getSaoPauloTodayDateStr(),
-            nowIso,
-          );
-        }
+        // Entrada e parcelas do plano entram no Financeiro (uma vez só).
+        createPlanCharges(db, { ...row, accepted_at: acceptedAt }, {
+          patientName: row.patient_name,
+          pixTxid: pix?.txid || row.pix_txid || "",
+          pixPayload: pix?.payload || row.pix_payload || "",
+          nowIso,
+        });
+        markTreatmentAccepted(db, row.id, nowIso);
 
         db.exec("COMMIT");
       } catch (txErr) {
@@ -1625,7 +1616,9 @@ export function createPublicRouter(db) {
               qrDataUrl: pix.qrDataUrl,
             }
           : null,
-        message: "Proposta aceita! Use o QR Code Pix abaixo para liberar seu cronograma.",
+        message: pix
+          ? "Proposta aceita! Use o QR Code Pix abaixo para liberar seu cronograma."
+          : "Proposta aceita! A clínica vai combinar o pagamento com você.",
       });
     } catch (err) {
       return next(err);
