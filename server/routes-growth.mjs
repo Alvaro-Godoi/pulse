@@ -12,6 +12,7 @@ import {
   getMembershipRole,
 } from "./auth.mjs";
 import { audit, origemDoPainel } from "./security.mjs";
+import { camposOdontoDoServico } from "./odonto-procedimentos.mjs";
 import {
   hashSecret,
   makeId,
@@ -340,6 +341,10 @@ function formatServiceRow(s) {
     sortOrder: s.sort_order,
     sigtapCode: s.sigtap_code || "",
     sigtapName: s.sigtap_name || "",
+    tussCode: s.tuss_code || "",
+    billingUnit: s.billing_unit || "procedimento",
+    odontoGroup: s.odonto_group || "",
+    catalogKey: s.catalog_key || "",
     createdAt: s.created_at,
   };
 }
@@ -1851,8 +1856,10 @@ export function createGrowthAdminRouter(db) {
       return res.status(400).json({ error: "Informe o nome do serviço.", code: "MISSING_NAME" });
     }
     let sigtap;
+    let odonto;
     try {
       sigtap = cleanSigtap(body);
+      odonto = camposOdontoDoServico(body);
     } catch (err) {
       return res.status(400).json({ error: err.message, code: err.code });
     }
@@ -1865,8 +1872,8 @@ export function createGrowthAdminRouter(db) {
       INSERT INTO services (
         id, clinic_id, name, category, description, duration_min,
         price_cents, deposit_cents, return_cycle_days, featured, active, sort_order, created_at,
-        sigtap_code, sigtap_name
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        sigtap_code, sigtap_name, tuss_code, billing_unit, odonto_group
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       id,
       clinic.id,
@@ -1883,6 +1890,9 @@ export function createGrowthAdminRouter(db) {
       nowIso,
       sigtap[0],
       sigtap[1],
+      odonto.tussCode,
+      odonto.billingUnit,
+      odonto.odontoGroup,
     );
 
     const created = db.prepare("SELECT * FROM services WHERE id = ? LIMIT 1").get(id);
@@ -1899,8 +1909,10 @@ export function createGrowthAdminRouter(db) {
     }
     const body = req.body || {};
     let sigtap;
+    let odonto;
     try {
       sigtap = cleanSigtap(body, existing);
+      odonto = camposOdontoDoServico(body, existing);
     } catch (err) {
       return res.status(400).json({ error: err.message, code: err.code });
     }
@@ -1908,7 +1920,8 @@ export function createGrowthAdminRouter(db) {
       UPDATE services SET
         name = ?, category = ?, description = ?, duration_min = ?,
         price_cents = ?, deposit_cents = ?, return_cycle_days = ?,
-        featured = ?, active = ?, sort_order = ?, sigtap_code = ?, sigtap_name = ?
+        featured = ?, active = ?, sort_order = ?, sigtap_code = ?, sigtap_name = ?,
+        tuss_code = ?, billing_unit = ?, odonto_group = ?
       WHERE id = ? AND clinic_id = ?
     `).run(
       body.name != null ? String(body.name).trim().slice(0, 120) || existing.name : existing.name,
@@ -1923,6 +1936,9 @@ export function createGrowthAdminRouter(db) {
       body.sortOrder != null ? Math.round(Number(body.sortOrder)) : existing.sort_order,
       sigtap[0],
       sigtap[1],
+      odonto.tussCode,
+      odonto.billingUnit,
+      odonto.odontoGroup,
       existing.id,
       clinic.id,
     );
@@ -1956,7 +1972,17 @@ export function createGrowthAdminRouter(db) {
     const services = db
       .prepare("SELECT * FROM services WHERE clinic_id = ? AND active = 1 ORDER BY sort_order ASC, name ASC")
       .all(req.clinic.id)
-      .map((s) => ({ id: s.id, name: s.name, category: s.category, durationMin: s.duration_min, sigtapCode: s.sigtap_code || "", sigtapName: s.sigtap_name || "" }));
+      .map((s) => ({
+        id: s.id,
+        name: s.name,
+        category: s.category,
+        durationMin: s.duration_min,
+        sigtapCode: s.sigtap_code || "",
+        sigtapName: s.sigtap_name || "",
+        tussCode: s.tuss_code || "",
+        billingUnit: s.billing_unit || "procedimento",
+        odontoGroup: s.odonto_group || "",
+      }));
     return res.json({ services });
   });
 

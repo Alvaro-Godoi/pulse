@@ -1200,7 +1200,7 @@ export interface ContractPayer {
   serviceIds: string[];
 }
 
-async function request<T>(
+export async function request<T>(
   path: string,
   options: {
     method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";

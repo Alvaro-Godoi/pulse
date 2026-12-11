@@ -732,6 +732,12 @@ export function openDatabase(dbPath = process.env.PULSO_DB_PATH || DEFAULT_DB_PA
   // Serviço ligado ao procedimento da tabela SUS (SIGTAP): código de 10 dígitos e o nome oficial.
   ensureColumn(db, "services", "sigtap_code", "TEXT NOT NULL DEFAULT ''");
   ensureColumn(db, "services", "sigtap_name", "TEXT NOT NULL DEFAULT ''");
+  // Tabela odontológica: código TUSS (8 dígitos, opcional), unidade de cobrança, grupo e item do catálogo de origem.
+  ensureColumn(db, "services", "tuss_code", "TEXT NOT NULL DEFAULT ''");
+  ensureColumn(db, "services", "billing_unit", "TEXT NOT NULL DEFAULT 'procedimento'");
+  ensureColumn(db, "services", "odonto_group", "TEXT NOT NULL DEFAULT ''");
+  ensureColumn(db, "services", "catalog_key", "TEXT NOT NULL DEFAULT ''");
+  db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_services_catalog_key ON services(clinic_id, catalog_key) WHERE catalog_key <> '';");
   ensureColumn(db, "audit_log", "seq", "INTEGER DEFAULT NULL");
   ensureColumn(db, "audit_log", "prev_hash", "TEXT NOT NULL DEFAULT ''");
   ensureColumn(db, "audit_log", "entry_hash", "TEXT NOT NULL DEFAULT ''");
