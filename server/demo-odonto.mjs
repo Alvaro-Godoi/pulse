@@ -514,6 +514,10 @@ const RETORNOS_DEMO = [
 ];
 
 function setupRecalls(db) {
+  // A agenda de hoje vem só do plano odontológico do dia (demo-day); os horários de hoje
+  // criados pelo exemplo médico saem para não repetir paciente na fila.
+  const today = new Date(Date.now() - 3 * 3600000).toISOString().slice(0, 10);
+  db.prepare("DELETE FROM appointments WHERE clinic_id = ? AND substr(starts_at, 1, 10) = ? AND id NOT LIKE 'apt_demo_%'").run(DEMO_CLINIC_ID, today);
   for (const [pid, days] of RETORNOS_DEMO) {
     const last = daysAgoIso(days, 10);
     db.prepare("DELETE FROM appointments WHERE clinic_id = ? AND patient_id = ? AND starts_at > ?").run(DEMO_CLINIC_ID, pid, last);
