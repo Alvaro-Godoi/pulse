@@ -45,6 +45,14 @@ t("Só procedimentos odontológicos ativos, todos com preço e TUSS conferido ou
     assert.ok(r.deposit_cents <= r.price_cents);
   }
 });
+t("Pix da demo usa chave inexistente e nenhum código Pix antigo sobra", () => {
+  const c = db.prepare("SELECT pix_key FROM clinics WHERE id = ?").get(DEMO_CLINIC_ID);
+  assert.equal(c.pix_key, "pix@sorrisovivo.exemplo");
+  for (const tbl of ["appointments", "transactions", "proposals"]) {
+    const n = db.prepare(`SELECT COUNT(*) n FROM ${tbl} WHERE clinic_id = ? AND pix_payload LIKE '%38492014000185%'`).get(DEMO_CLINIC_ID).n;
+    assert.equal(n, 0, tbl);
+  }
+});
 t("Dentistas com CBO de cirurgião-dentista e especialidade odontologia", () => {
   for (const p of db.prepare("SELECT * FROM professionals WHERE clinic_id = ?").all(DEMO_CLINIC_ID)) {
     assert.match(p.cbo_code, /^2232\d\d$/);

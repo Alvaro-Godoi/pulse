@@ -122,11 +122,11 @@ export function applyDentalDemo(db) {
   const ts = nowIso();
   db.exec("BEGIN");
   try {
-    // 1) Clínica: nome, textos do site (copiados da clínica odonto de exemplo) e módulos médicos escondidos.
+    // 1) Clínica: nome, chave Pix inexistente (ninguém paga de verdade num teste), textos do site (copiados da clínica odonto de exemplo) e módulos médicos escondidos.
     const od = db.prepare("SELECT * FROM clinics WHERE id = 'cli_odontoprime'").get();
     db.prepare(`
       UPDATE clinics SET name = ?, specialty = ?, tagline = ?, hero_headline = ?, hero_subheadline = ?,
-        email = ?, pix_merchant_name = ?, gallery_json = COALESCE(?, gallery_json), testimonials_json = COALESCE(?, testimonials_json),
+        email = ?, pix_key = 'pix@sorrisovivo.exemplo', pix_key_type = 'email', pix_merchant_name = ?, gallery_json = COALESCE(?, gallery_json), testimonials_json = COALESCE(?, testimonials_json),
         faqs_json = COALESCE(?, faqs_json), hero_image = COALESCE(?, hero_image), tv_notice = ?, escuta_inicial = 0, updated_at = ?
       WHERE id = ?
     `).run(
@@ -145,6 +145,10 @@ export function applyDentalDemo(db) {
       ts,
       DEMO_CLINIC_ID,
     );
+    // Códigos Pix já gerados com a chave antiga do exemplo saem (a chave poderia existir de verdade).
+    db.prepare("UPDATE appointments SET pix_payload = '' WHERE clinic_id = ?").run(DEMO_CLINIC_ID);
+    db.prepare("UPDATE transactions SET pix_payload = '' WHERE clinic_id = ?").run(DEMO_CLINIC_ID);
+    db.prepare("UPDATE proposals SET pix_payload = '' WHERE clinic_id = ?").run(DEMO_CLINIC_ID);
     // A conta demo só vê a clínica odontológica (sem trocar para a OdontoPrime por engano).
     db.prepare("DELETE FROM clinic_members WHERE user_id = 'usr_admin' AND clinic_id <> ?").run(DEMO_CLINIC_ID);
     db.prepare(`
