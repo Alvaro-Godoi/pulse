@@ -13,6 +13,7 @@ import { generateTotpCode } from "../server/totp.mjs";
 import { scoreNews2 } from "../src/lib/news2.mjs";
 import { formatReais } from "../server/plano-parcelas.mjs";
 import { addMonths as planAddMonths, buildSchedule, cleanItems as cleanPlanItems, cleanStages, installmentsLabelOf, treatmentStatusOf } from "../server/plano-tratamento.mjs";
+import * as odonto from "../src/lib/odonto.mjs";
 
 import {
   generatePixPayload,
@@ -178,6 +179,275 @@ await test("NEWS2: limites da tabela, Escala 2, oxigênio suplementar e dados in
   assert.equal(incomplete.total, null);
   assert.equal(incomplete.complete, false);
   assert.deepEqual(incomplete.missing, ["consciência"]);
+});
+
+await test("Odonto FDI: dentes válidos, dentições, nomes de face por dente", async () => {
+  const { isValidFdi, teethOfDentition, faceLabel, faceLetter, isDeciduousTooth } = odonto;
+  for (const ok of ["11", "18", "28", "38", "48", "51", "55", "65", "75", "85"]) assert.equal(isValidFdi(ok), true, ok);
+  for (const bad of ["10", "19", "56", "86", "90", "00", "1", "111", "", "ab"]) assert.equal(isValidFdi(bad), false, bad);
+  assert.equal(isDeciduousTooth("55"), true);
+  assert.equal(isDeciduousTooth("16"), false);
+  const perm = teethOfDentition("permanente");
+  const dec = teethOfDentition("decidua");
+  const mista = teethOfDentition("mista");
+  assert.equal(perm.length, 32);
+  assert.equal(dec.length, 20);
+  assert.equal(mista.length, 52);
+  assert.equal(new Set(mista).size, 52, "sem dente repetido na dentição mista");
+  assert.ok(mista.every(isValidFdi));
+  assert.equal(teethOfDentition(undefined).length, 32, "padrão é permanente");
+  assert.equal(faceLabel("11", "O"), "Incisal");
+  assert.equal(faceLabel("13", "O"), "Incisal");
+  assert.equal(faceLabel("14", "O"), "Oclusal");
+  assert.equal(faceLabel("16", "L"), "Palatina");
+  assert.equal(faceLabel("26", "L"), "Palatina");
+  assert.equal(faceLabel("36", "L"), "Lingual");
+  assert.equal(faceLabel("46", "L"), "Lingual");
+  assert.equal(faceLabel("53", "O"), "Incisal");
+  assert.equal(faceLabel("64", "O"), "Oclusal");
+  assert.equal(faceLabel("64", "L"), "Palatina");
+  assert.equal(faceLabel("75", "L"), "Lingual");
+  assert.equal(faceLetter("21", "L"), "P");
+  assert.equal(faceLetter("21", "O"), "I");
+  assert.equal(faceLetter("46", "L"), "L");
+  assert.equal(faceLetter("46", "O"), "O");
+  // Desenho 2D: vestibular para fora da arcada, mesial para a linha média
+  assert.deepEqual(odonto.faceLayout("16"), { top: "V", bottom: "L", left: "D", right: "M" });
+  assert.deepEqual(odonto.faceLayout("26"), { top: "V", bottom: "L", left: "M", right: "D" });
+  assert.deepEqual(odonto.faceLayout("36"), { top: "L", bottom: "V", left: "M", right: "D" });
+  assert.deepEqual(odonto.faceLayout("46"), { top: "L", bottom: "V", left: "D", right: "M" });
+  assert.deepEqual(odonto.faceLayout("55"), { top: "V", bottom: "L", left: "D", right: "M" });
+  assert.deepEqual(odonto.faceLayout("75"), { top: "L", bottom: "V", left: "M", right: "D" });
+});
+
+await test("Odonto: dentes marcados, mobilidade e itens do orçamento a partir do odontograma", async () => {
+  const { buildProposalItems, markedTeeth, toothHasContent } = odonto;
+  assert.equal(toothHasContent({ status: "higido" }), false);
+  assert.equal(toothHasContent({ status: "higido", mobility: 0, procedure: "  " }), false);
+  assert.equal(toothHasContent({ status: "higido", mobility: 2 }), true);
+  assert.equal(toothHasContent({ status: "selante" }), true);
+  const teeth = {
+    "46": { status: "fratura" },
+    "16": { status: "carie", faces: ["O", "M"], priceReais: " 250,00 " },
+    "11": { status: "restaurado" },
+    "21": { status: "restaurado", procedure: "Troca de restauração", priceReais: "180" },
+    "36": { status: "selante", procedure: "Aplicação de selante" },
+    "18": { status: "ausente" },
+    "26": { status: "higido", mobility: 2 },
+    "99": { status: "carie" },
+    "55": { status: "extracao" },
+  };
+  assert.deepEqual(markedTeeth(teeth).map(([n]) => n), ["11", "16", "18", "21", "26", "36", "46", "55"], "ordem FDI e sem dente inválido");
+  assert.deepEqual(buildProposalItems(teeth), [
+    { title: "Dente 16 — Restauração em resina composta", qty: 1, unitReais: "250,00" },
+    { title: "Dente 21 — Troca de restauração", qty: 1, unitReais: "180" },
+    { title: "Dente 36 — Aplicação de selante", qty: 1, unitReais: "" },
+    { title: "Dente 46 — Restauração de fratura dentária", qty: 1, unitReais: "" },
+    { title: "Dente 55 — Exodontia simples", qty: 1, unitReais: "" },
+  ]);
+  assert.deepEqual(buildProposalItems({}), []);
+  assert.deepEqual(buildProposalItems(undefined), []);
+});
+
+await test("Odonto: histórico por data do odontograma e de cada dente", async () => {
+  const notes = [
+    { id: "n1", createdAt: "2026-03-10T13:00:00.000Z", specialtyKey: "odontologia", specialtyData: { teeth: { "16": { status: "carie", faces: ["O"] } } } },
+    { id: "n2", createdAt: "2026-09-01T13:00:00.000Z", specialtyKey: "odontologia", specialtyData: { dentition: "mista", teeth: { "16": { status: "restaurado", faces: ["O"] }, "55": { status: "extracao" } } } },
+    { id: "n3", createdAt: "2026-10-01T13:00:00.000Z", specialtyKey: "cardiologia", specialtyData: { teeth: { "16": { status: "canal" } } } },
+    { id: "n4", createdAt: "2026-11-01T13:00:00.000Z", specialtyKey: "odontologia", specialtyData: { teeth: {} } },
+    { id: "n5", createdAt: "2026-06-01T13:00:00.000Z", encounterAt: "2026-05-20T13:00:00.000Z", specialtyKey: "odontologia", specialtyData: { teeth: { "21": { status: "fratura" } } } },
+  ];
+  const snaps = odonto.odontogramSnapshots(notes);
+  assert.deepEqual(snaps.map((s) => s.noteId), ["n2", "n5", "n1"], "mais recente primeiro, só odonto com dente marcado; usa data do atendimento");
+  assert.equal(snaps[0].markedCount, 2);
+  assert.equal(snaps[0].dentition, "mista");
+  assert.equal(snaps[2].dentition, "permanente");
+  const h16 = odonto.toothHistory(notes, "16");
+  assert.deepEqual(h16.map((h) => [h.noteId, h.entry.status]), [["n2", "restaurado"], ["n1", "carie"]]);
+  assert.deepEqual(odonto.toothHistory(notes, "48"), []);
+  assert.deepEqual(odonto.odontogramSnapshots(undefined), []);
+});
+
+await test("Odonto: datas, pressão arterial (Diretriz 2025), glicemia e trimestre gestacional", async () => {
+  const { daysBetween, classifyBloodPressure: bp, classifyGlucose: gl, gestationalTrimester: tri, parseDecimal } = odonto;
+  assert.equal(daysBetween("2026-12-08", "2026-12-11"), 3);
+  assert.equal(daysBetween("2026-12-11", "2026-12-08"), -3);
+  assert.equal(daysBetween("2026-02-27", "2026-03-01"), 2, "2026 não é bissexto");
+  assert.equal(daysBetween("2024-02-28", "2024-03-01"), 2, "2024 é bissexto");
+  assert.equal(daysBetween("2026-12-31", "2027-01-01"), 1);
+  assert.equal(daysBetween("2026-02-30", "2026-03-01"), null, "data inexistente");
+  assert.equal(daysBetween("", "2026-03-01"), null);
+  assert.equal(odonto.todayIso(new Date(2026, 0, 5, 23, 59)), "2026-01-05");
+  assert.equal(odonto.formatIsoDayBr("2026-12-11"), "11/12/2026");
+  assert.equal(parseDecimal("2,5"), 2.5);
+  assert.equal(parseDecimal("12x"), null);
+  assert.equal(parseDecimal(""), null);
+  const cases = [
+    ["119", "79", "normal"], ["120", "79", "pre"], ["119", "80", "pre"], ["129", "84", "pre"], ["139", "89", "pre"],
+    ["140", "70", "estagio1"], ["135", "90", "estagio1"], ["159", "99", "estagio1"],
+    ["160", "99", "estagio2"], ["150", "100", "estagio2"], ["179", "109", "estagio2"],
+    ["180", "80", "estagio3"], ["140", "110", "estagio3"], ["220", "130", "estagio3"],
+  ];
+  for (const [s, d, key] of cases) assert.equal(bp(s, d).key, key, `${s}/${d}`);
+  assert.equal(bp("80", "120").key, "invalida");
+  assert.equal(bp("120", ""), null);
+  assert.equal(bp("", "80"), null);
+  const glu = [["53", "hipo2"], ["54", "hipo1"], ["69", "hipo1"], ["70", "ok"], ["180", "ok"], ["181", "elevada"], ["249", "elevada"], ["250", "alta"], ["5", "invalida"]];
+  for (const [v, key] of glu) assert.equal(gl(v).key, key, v);
+  assert.equal(gl(""), null);
+  assert.equal(tri("1"), 1);
+  assert.equal(tri("13"), 1);
+  assert.equal(tri("14"), 2);
+  assert.equal(tri("27"), 2);
+  assert.equal(tri("28"), 3);
+  assert.equal(tri("42"), 3);
+  assert.equal(tri("0"), null);
+  assert.equal(tri("43"), null);
+  assert.equal(tri("20,5"), null);
+  assert.equal(tri(""), null);
+});
+
+await test("Odonto: INR da varfarina (limite 4,0 e validade de 72 h)", async () => {
+  const t = "2026-12-11";
+  const ev = (inr, date) => odonto.evaluateInr(inr, date, t);
+  assert.equal(ev("2,5", "2026-12-08").key, "ok");
+  assert.equal(ev("2,5", "2026-12-08").ageDays, 3);
+  assert.equal(ev("2,5", "2026-12-07").key, "desatualizado");
+  assert.equal(ev("3,9", "2026-12-11").key, "ok");
+  assert.equal(ev("4", "2026-12-11").key, "alto");
+  assert.equal(ev("4,0", "2026-12-01").key, "alto", "INR alto vale mesmo se antigo");
+  assert.equal(ev("2,5", "").key, "sem_data");
+  assert.equal(ev("", "").key, "sem_inr");
+  assert.equal(ev("2,5", "2026-12-12").key, "data_futura");
+  assert.equal(ev("2,5", "2026-13-01").key, "data_invalida");
+  assert.equal(ev("40", "2026-12-11").key, "invalido");
+});
+
+await test("Odonto: dose máxima de anestésico local (Malamed) com limite de epinefrina", async () => {
+  const dose = odonto.maxAnestheticDose;
+  // Lidocaína 2%: 36 mg por tubete de 1,8 mL. 70 kg × 4,4 = 308 mg → teto 300 mg → 8,33 tubetes.
+  const lido = dose({ anesthetic: "lidocaina", concentrationPct: 2, vasoconstrictor: "epi_1_100000", weightKg: 70, cartridgeMl: 1.8 });
+  assert.equal(lido.mgPerCartridge, 36);
+  assert.equal(lido.byWeightMg, 308);
+  assert.equal(lido.maxMg, 300);
+  assert.equal(lido.limitedBy, "teto");
+  assert.equal(lido.cartridgesByAnesthetic, 8.3);
+  assert.equal(lido.epiMgPerCartridge, 0.018);
+  assert.equal(lido.cartridgesByEpi, 11.1);
+  assert.equal(lido.cartridges, 8.3);
+  assert.equal(lido.wholeCartridges, 8);
+  assert.equal(lido.limitingFactor, "anestesico");
+  // Cardiopata: 0,04 mg ÷ 0,018 mg = 2,22 tubetes.
+  const lidoCard = dose({ anesthetic: "lidocaina", concentrationPct: 2, vasoconstrictor: "epi_1_100000", weightKg: 70, cartridgeMl: 1.8, cardiac: true });
+  assert.equal(lidoCard.cartridges, 2.2);
+  assert.equal(lidoCard.wholeCartridges, 2);
+  assert.equal(lidoCard.limitingFactor, "vasoconstritor");
+  // Criança de 20 kg: 88 mg ÷ 36 = 2,44.
+  const kid = dose({ anesthetic: "lidocaina", concentrationPct: 2, weightKg: "20" });
+  assert.equal(kid.maxMg, 88);
+  assert.equal(kid.limitedBy, "peso");
+  assert.equal(kid.cartridges, 2.4);
+  assert.equal(kid.wholeCartridges, 2);
+  // Articaína 4%: 72 mg por tubete; 70 kg × 7 = 490 mg (abaixo do teto de 500) → 6,8.
+  const art = dose({ anesthetic: "articaina", concentrationPct: 4, vasoconstrictor: "epi_1_200000", weightKg: 70 });
+  assert.equal(art.mgPerCartridge, 72);
+  assert.equal(art.maxMg, 490);
+  assert.equal(art.cartridges, 6.8);
+  assert.equal(art.epiMgPerCartridge, 0.009);
+  assert.equal(art.cartridgesByEpi, 22.2);
+  // Prilocaína 3% com felipressina: 54 mg; 420 mg → teto 400 → 7,4. Sem limite de epinefrina.
+  const pri = dose({ anesthetic: "prilocaina", concentrationPct: 3, vasoconstrictor: "felipressina", weightKg: 70 });
+  assert.equal(pri.mgPerCartridge, 54);
+  assert.equal(pri.maxMg, 400);
+  assert.equal(pri.cartridges, 7.4);
+  assert.equal(pri.cartridgesByEpi, null);
+  // Bupivacaína 0,5%: 9 mg; 91 mg → teto 90 → exatamente 10 (sem erro de ponto flutuante).
+  const bupi = dose({ anesthetic: "bupivacaina", concentrationPct: 0.5, vasoconstrictor: "epi_1_200000", weightKg: 70 });
+  assert.equal(bupi.mgPerCartridge, 9);
+  assert.equal(bupi.maxMg, 90);
+  assert.equal(bupi.cartridges, 10);
+  assert.equal(bupi.wholeCartridges, 10);
+  // Mepivacaína 3% sem vasoconstritor, 60 kg: 264 mg ÷ 54 = 4,89 → 4,8 (arredonda para baixo).
+  const mepi = dose({ anesthetic: "mepivacaina", concentrationPct: 3, vasoconstrictor: "sem", weightKg: "60" });
+  assert.equal(mepi.cartridges, 4.8);
+  assert.equal(mepi.wholeCartridges, 4);
+  // Peso com vírgula
+  assert.equal(dose({ anesthetic: "lidocaina", concentrationPct: 2, weightKg: "70,5" }).maxMg, 300);
+  assert.equal(dose({ anesthetic: "lidocaina", concentrationPct: 2, weightKg: "50,5" }).byWeightMg, 222.2);
+  // Entradas inválidas não geram número
+  assert.equal(dose({ anesthetic: "lidocaina", concentrationPct: 2, weightKg: "" }), null);
+  assert.equal(dose({ anesthetic: "lidocaina", concentrationPct: 2, weightKg: 0 }), null);
+  assert.equal(dose({ anesthetic: "lidocaina", concentrationPct: 2, weightKg: 400 }), null);
+  assert.equal(dose({ anesthetic: "lidocaina", concentrationPct: 3, weightKg: 70 }), null, "lidocaína 3% não existe na lista");
+  assert.equal(dose({ anesthetic: "xyz", concentrationPct: 2, weightKg: 70 }), null);
+  assert.equal(dose({ anesthetic: "lidocaina", concentrationPct: 2, weightKg: 70, cartridgeMl: "0" }), null);
+});
+
+await test("Odonto: alertas da anamnese (ordem, alergias do cadastro, varfarina, PA, glicemia, gestação)", async () => {
+  const { anamneseAlerts: alerts, suggestsCardiacEpiLimit, anamneseFlags, anamneseHasContent } = odonto;
+  assert.deepEqual(alerts({}, { today: "2026-12-11" }), []);
+  assert.deepEqual(alerts(undefined), []);
+  assert.deepEqual(alerts({}, { patientAllergies: "Nenhuma" }), [], "'Nenhuma' no cadastro não vira alerta");
+  assert.deepEqual(alerts({}, { patientAllergies: "não" }), []);
+  assert.equal(alerts({}, { patientAllergies: "Dipirona" })[0].title, "Alergia no cadastro: Dipirona");
+
+  const a = alerts(
+    {
+      fumante: true,
+      gestante: true,
+      gestanteSemanas: "20",
+      anticoagulante: true,
+      anticoagulanteTipo: "varfarina",
+      inr: "4,2",
+      inrData: "2026-12-10",
+      alergiaPenicilina: true,
+      paSistolica: "150",
+      paDiastolica: "95",
+    },
+    { today: "2026-12-11" },
+  );
+  const levels = a.map((x) => x.level);
+  assert.deepEqual(levels, [...levels].sort((x, y) => ({ critico: 0, atencao: 1, info: 2 })[x] - ({ critico: 0, atencao: 1, info: 2 })[y]), "críticos primeiro");
+  const byId = Object.fromEntries(a.map((x) => [x.id, x]));
+  assert.equal(byId.inr.level, "critico");
+  assert.match(byId.inr.title, /INR 4,2/);
+  assert.equal(byId.alergia_penicilina.level, "critico");
+  assert.match(byId.gestante.title, /2º trimestre/);
+  assert.equal(byId.pa.level, "info");
+  assert.match(byId.pa.title, /150\/95 mmHg: Hipertensão estágio 1/);
+  assert.equal(byId.fumante.level, "info");
+
+  const okInr = alerts({ anticoagulante: true, anticoagulanteTipo: "varfarina", inr: "2,8", inrData: "2026-12-11" }, { today: "2026-12-11" });
+  assert.equal(okInr[0].level, "info");
+  assert.match(okInr[0].title, /de hoje/);
+  const oldInr = alerts({ anticoagulante: true, anticoagulanteTipo: "varfarina", inr: "2,8", inrData: "2026-12-01" }, { today: "2026-12-11" });
+  assert.equal(oldInr[0].level, "atencao");
+  assert.match(oldInr[0].title, /10 dias/);
+
+  assert.equal(alerts({ paSistolica: "182", paDiastolica: "100" })[0].level, "critico");
+  assert.equal(alerts({ hipertensao: true })[0].title, "Hipertenso: aferir a pressão antes do procedimento");
+  assert.equal(alerts({ glicemia: "60" })[0].level, "critico");
+  assert.equal(alerts({ glicemia: "260", diabetes: true })[0].level, "critico");
+  assert.equal(alerts({ glicemia: "200" })[0].level, "atencao");
+  assert.equal(alerts({ diabetes: true })[0].level, "atencao");
+  assert.equal(alerts({ antirreabsortivo: true, antirreabsortivoVia: "injetavel" })[0].level, "critico");
+  assert.equal(alerts({ antirreabsortivo: true, antirreabsortivoVia: "oral" })[0].level, "atencao");
+  assert.match(alerts({ gestante: true, gestanteSemanas: "30" })[0].title, /3º trimestre/);
+  assert.equal(alerts({ gestante: true })[0].title, "Gestante");
+
+  assert.equal(suggestsCardiacEpiLimit({}), false);
+  assert.equal(suggestsCardiacEpiLimit({ cardiopatia: true }), true);
+  assert.equal(suggestsCardiacEpiLimit({ paSistolica: "165", paDiastolica: "90" }), true, "estágio 2 usa limite de cardiopata");
+  assert.equal(suggestsCardiacEpiLimit({ paSistolica: "145", paDiastolica: "90" }), false);
+
+  assert.deepEqual(anamneseFlags({ bruxismo: true, diabetes: true, inr: "2" }), ["Diabetes", "Bruxismo"]);
+  assert.equal(anamneseHasContent({}), false);
+  assert.equal(anamneseHasContent({ origem: "2026-12-01" }), false, "só a origem não conta como preenchida");
+  assert.equal(anamneseHasContent({ bruxismo: false, higiene: "  " }), false);
+  assert.equal(anamneseHasContent({ higiene: "3x ao dia" }), true);
+  // Dados antigos (6 itens) continuam funcionando
+  const legado = alerts({ alergiaAnestesico: true, gestante: true, sangramentoGengival: true });
+  assert.deepEqual(legado.map((x) => x.id), ["alergia_anestesico", "gestante"]);
 });
 
 // 1. Pix EMVCo / CRC16 + ICS
@@ -1927,12 +2197,26 @@ try {
       headers: H,
       body: JSON.stringify({
         specialtyKey: "odontologia",
-        specialtyData: { dentition: "permanente", teeth: { "16": { status: "carie", faces: ["O", "M"], procedure: "Restauração resina" } } },
+        specialtyData: {
+          dentition: "mista",
+          teeth: {
+            "16": { status: "carie", faces: ["O", "M"], procedure: "Restauração resina" },
+            "31": { status: "higido", mobility: 2 },
+            "55": { status: "selante", procedure: "Aplicação de selante" },
+            "21": { status: "fratura" },
+          },
+          anamnese: { anticoagulante: true, anticoagulanteTipo: "varfarina", inr: "2,5", inrData: "2026-12-10", paSistolica: "130", paDiastolica: "85", alergiaLatex: true },
+        },
       }),
     });
     assert.equal(rOd.status, 201, JSON.stringify(rOd.json));
     assert.equal(rOd.json.note.specialtyKey, "odontologia");
     assert.equal(rOd.json.note.specialtyData.teeth["16"].status, "carie");
+    assert.equal(rOd.json.note.specialtyData.dentition, "mista");
+    assert.equal(rOd.json.note.specialtyData.teeth["31"].mobility, 2);
+    assert.equal(rOd.json.note.specialtyData.teeth["55"].status, "selante");
+    assert.equal(rOd.json.note.specialtyData.anamnese.inr, "2,5");
+    assert.equal(rOd.json.note.specialtyData.anamnese.alergiaLatex, true);
 
     const rCardio = await httpJson(`/api/admin/patients/${patientId}/notes`, {
       method: "POST",

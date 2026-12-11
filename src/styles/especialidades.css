@@ -1,5 +1,16 @@
 /* Módulos clínicos por especialidade (Cardiologia, Odontologia, Fisioterapia) */
 
+/* Este arquivo usa --papel e --tinta, que não existem em tokens.css. Sem estes
+   apelidos, o chip selecionado ficava sem fundo e os dentes do odontograma 2D
+   apareciam pretos. Os apelidos seguem o tema claro/escuro dos tokens. */
+[class^="esp-"],
+[class*=" esp-"],
+[class^="odonto-"],
+[class*=" odonto-"] {
+  --papel: var(--superficie);
+  --tinta: var(--tinta-1);
+}
+
 .esp-bar {
   display: flex;
   flex-wrap: wrap;
@@ -615,3 +626,70 @@
 }
 
 .esp-3d-credit { margin: 6px 0 0; text-align: center; font-size: 10.5px; color: var(--tinta-3); }
+
+/* ---------------- ODONTOGRAMA: mobilidade, histórico e anamnese ---------------- */
+
+.odonto-tooth { position: relative; }
+.odonto-tooth:disabled { cursor: default; opacity: 0.95; }
+.odonto-tooth:disabled:hover { background: transparent; border-color: transparent; }
+
+.odonto-tooth-mob {
+  font-size: 9px;
+  font-weight: 800;
+  padding: 0 3px;
+  border-radius: 4px;
+  border: 1px solid #b45309;
+  color: #b45309;
+  background: var(--papel);
+  line-height: 1.3;
+}
+.odonto-tooth-mob.is-legend { font-size: 9.5px; }
+
+.odonto-tooth-history ul,
+.odonto-snapshots {
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12.5px;
+  color: var(--tinta-2);
+}
+.odonto-tooth-history li {
+  padding: 5px 8px;
+  border-left: 3px solid var(--linha);
+  background: var(--papel);
+  border-radius: 0 6px 6px 0;
+}
+.odonto-snapshots li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border: 1px solid var(--linha);
+  border-radius: 8px;
+  background: var(--papel);
+}
+.odonto-snapshots li.is-on { border-color: var(--tinta); }
+
+.odonto-alert-title { display: inline-flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+.odonto-alert-level { text-transform: uppercase; font-size: 10.5px; letter-spacing: 0.04em; }
+
+.odonto-anam { display: flex; flex-direction: column; gap: 14px; }
+.odonto-anam-section { display: flex; flex-direction: column; gap: 8px; }
+.odonto-anam-hint { align-self: end; padding-bottom: 8px; font-weight: 600; }
+
+.odonto-dose-result {
+  margin-top: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(13, 148, 136, 0.07);
+  border: 1px solid rgba(13, 148, 136, 0.3);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.odonto-dose-main { font-size: 14px; }
+.odonto-dose-steps { margin: 0; padding-left: 18px; font-size: 12px; color: var(--tinta-2); display: flex; flex-direction: column; gap: 2px; }
