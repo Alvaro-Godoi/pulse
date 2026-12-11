@@ -1,0 +1,25 @@
+# Versão de TESTE para dentistas (dados fictícios). Não use para pacientes reais.
+# Sobe no Render pelo botão "Deploy to Render" ou em New > Blueprint, apontando para este branch.
+services:
+  - type: web
+    name: pulso-odonto-teste
+    runtime: docker
+    plan: free
+    branch: claude/project-thread-1j7ay0
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: NODE_ENV
+        value: production
+      # Liga a clínica de demonstração e a transforma em clínica odontológica fictícia.
+      - key: PULSO_DEMO
+        value: "1"
+      - key: PULSO_DEMO_ODONTO
+        value: "1"
+      # O Render entrega o acesso por um proxy com HTTPS.
+      - key: PULSO_TRUST_PROXY
+        value: "1"
+      # Senha da conta demo (admin@pulso.clinic). Gerada pelo Render; o link /admin?demo entra sem senha.
+      - key: PULSO_DEMO_PASSWORD
+        generateValue: true

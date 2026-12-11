@@ -17,6 +17,8 @@ COPY --from=builder /app/server ./server
 COPY --from=builder /app/scripts ./scripts
 COPY --from=builder /app/dist ./dist
 COPY --from=builder /app/public ./public
+# O servidor usa regras puras que ficam em src/lib (periograma, retornos), as mesmas da tela.
+COPY --from=builder /app/src/lib ./src/lib
 # Roda sem root: se alguem achar uma falha no Node, nao vira dono do servidor.
 RUN mkdir -p /app/data && chown -R node:node /app/data
 USER node

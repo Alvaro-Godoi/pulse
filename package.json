@@ -15,7 +15,7 @@
     "start": "node server/index.mjs",
     "demo": "node server/index.mjs --demo",
     "test": "node scripts/run-tests.mjs",
-    "test:odonto": "node scripts/test-odonto-procedimentos.mjs && node scripts/test-odonto.mjs"
+    "test:odonto": "node scripts/test-odonto-procedimentos.mjs && node scripts/test-odonto.mjs && node scripts/test-demo-odonto.mjs"
   },
   "dependencies": {
     "@fontsource-variable/manrope": "^5.3.0",
