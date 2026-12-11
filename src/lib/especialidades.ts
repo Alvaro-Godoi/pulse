@@ -1,3 +1,5 @@
+import { anamneseAlerts, anamneseFlags, anamneseHasContent, faceLetter, markedTeeth } from "./odonto.mjs";
+
 export type SpecialtyKey = "geral" | "cardiologia" | "odontologia" | "fisioterapia";
 
 export interface SpecialtyMeta {
@@ -127,6 +129,8 @@ export type ToothStatus =
   | "restaurado"
   | "canal"
   | "extracao"
+  | "fratura"
+  | "selante"
   | "implante"
   | "protese"
   | "ausente";
@@ -139,19 +143,76 @@ export interface ToothEntry {
   procedure?: string;
   priceReais?: string;
   note?: string;
+  /** Mobilidade pelo índice de Miller (0 a 3). */
+  mobility?: 0 | 1 | 2 | 3;
+}
+
+export interface OdontoAnamnese {
+  // Doenças e condições sistêmicas
+  hipertensao?: boolean;
+  diabetes?: boolean;
+  diabetesTipo?: "" | "1" | "2" | "gestacional";
+  cardiopatia?: boolean;
+  altoRiscoEndocardite?: boolean;
+  marcapasso?: boolean;
+  avc?: boolean;
+  asma?: boolean;
+  epilepsia?: boolean;
+  doencaRenal?: boolean;
+  doencaHepatica?: boolean;
+  coagulopatia?: boolean;
+  imunossupressao?: boolean;
+  quimioterapia?: boolean;
+  radioterapiaCabecaPescoco?: boolean;
+  outrasDoencas?: string;
+  // Medicamentos
+  anticoagulante?: boolean;
+  anticoagulanteTipo?: "" | "varfarina" | "doac" | "outro";
+  inr?: string;
+  inrData?: string;
+  antiagregante?: boolean;
+  antirreabsortivo?: boolean;
+  antirreabsortivoVia?: "" | "oral" | "injetavel";
+  corticoide?: boolean;
+  medicamentosEmUso?: string;
+  // Alergias
+  alergiaAnestesico?: boolean;
+  alergiaPenicilina?: boolean;
+  alergiaAines?: boolean;
+  alergiaLatex?: boolean;
+  alergiaOutras?: string;
+  // Gestação e hábitos
+  gestante?: boolean;
+  gestanteSemanas?: string;
+  lactante?: boolean;
+  fumante?: boolean;
+  etilista?: boolean;
+  // Histórico odontológico
+  sangramentoGengival?: boolean;
+  sensibilidade?: boolean;
+  bruxismo?: boolean;
+  dorAtm?: boolean;
+  xerostomia?: boolean;
+  sangramentoProlongado?: boolean;
+  complicacaoAnestesia?: boolean;
+  higiene?: string;
+  ultimaConsulta?: string;
+  // Sinais do dia
+  paSistolica?: string;
+  paDiastolica?: string;
+  glicemia?: string;
+  pesoKg?: string;
+  observacoes?: string;
+  /** Data (AAAA-MM-DD) da consulta de onde a anamnese foi copiada, até ser revisada. */
+  origem?: string;
+  /** Data (AAAA-MM-DD) em que a anamnese foi revisada com o paciente. */
+  revisadaEm?: string;
 }
 
 export interface OdontoData {
-  dentition?: "permanente" | "decidua";
+  dentition?: "permanente" | "decidua" | "mista";
   teeth?: Record<string, ToothEntry>;
-  anamnese?: {
-    sangramentoGengival?: boolean;
-    sensibilidade?: boolean;
-    bruxismo?: boolean;
-    alergiaAnestesico?: boolean;
-    gestante?: boolean;
-    higiene?: string;
-  };
+  anamnese?: OdontoAnamnese;
 }
 
 export const TOOTH_STATUS_META: Record<
@@ -163,6 +224,8 @@ export const TOOTH_STATUS_META: Record<
   restaurado: { label: "Restauração", short: "R", color: "#2563eb" },
   canal: { label: "Endodontia (Canal)", short: "E", color: "#ea580c" },
   extracao: { label: "Extração indicada", short: "X", color: "#991b1b" },
+  fratura: { label: "Fratura", short: "F", color: "#db2777" },
+  selante: { label: "Selante", short: "S", color: "#0d9488" },
   implante: { label: "Implante", short: "I", color: "#7c3aed" },
   protese: { label: "Prótese / Coroa", short: "P", color: "#b45309" },
   ausente: { label: "Ausente", short: "—", color: "#64748b" },
@@ -372,9 +435,7 @@ export function hasSpecialtyContent(key: SpecialtyKey, data: SpecialtyData | und
   if (!data || typeof data !== "object" || key === "geral") return false;
   if (key === "odontologia") {
     const d = data as OdontoData;
-    const teethCount = Object.values(d.teeth || {}).filter((t) => t && t.status && t.status !== "higido").length;
-    const anam = d.anamnese && Object.values(d.anamnese).some((v) => Boolean(v));
-    return teethCount > 0 || Boolean(anam);
+    return markedTeeth(d.teeth).length > 0 || anamneseHasContent(d.anamnese as Record<string, unknown> | undefined);
   }
   if (key === "cardiologia") {
     const d = data as CardioData;
@@ -406,24 +467,23 @@ export function summarizeSpecialtyLines(key: SpecialtyKey, data: SpecialtyData |
 
   if (key === "odontologia") {
     const d = data as OdontoData;
-    const entries = Object.entries(d.teeth || {}).filter(([, t]) => t.status && t.status !== "higido");
-    if (entries.length) {
-      for (const [num, t] of entries) {
-        const st = TOOTH_STATUS_META[t.status]?.label || t.status;
-        const faces = t.faces?.length ? ` (faces ${t.faces.join("")})` : "";
-        const proc = t.procedure ? ` — ${t.procedure}` : "";
-        const price = t.priceReais ? ` (R$ ${t.priceReais})` : "";
-        const note = t.note ? `: ${t.note}` : "";
-        lines.push(`Dente ${num}: ${st}${faces}${proc}${price}${note}`);
-      }
+    if (d.dentition === "mista" || d.dentition === "decidua") {
+      lines.push(`Dentição: ${d.dentition === "mista" ? "mista" : "decídua"}`);
     }
-    const flags: string[] = [];
-    if (d.anamnese?.sangramentoGengival) flags.push("Sangramento gengival");
-    if (d.anamnese?.sensibilidade) flags.push("Sensibilidade");
-    if (d.anamnese?.bruxismo) flags.push("Bruxismo");
-    if (d.anamnese?.alergiaAnestesico) flags.push("Alergia a anestésico");
-    if (d.anamnese?.gestante) flags.push("Gestante");
+    for (const [num, t] of markedTeeth(d.teeth)) {
+      const st = TOOTH_STATUS_META[t.status]?.label || t.status;
+      const faces = t.faces?.length ? ` (faces ${t.faces.map((f) => faceLetter(num, f)).join("")})` : "";
+      const mob = t.mobility ? ` · mobilidade grau ${t.mobility}` : "";
+      const proc = t.procedure ? ` — ${t.procedure}` : "";
+      const price = t.priceReais ? ` (R$ ${t.priceReais})` : "";
+      const note = t.note ? `: ${t.note}` : "";
+      lines.push(`Dente ${num}: ${st}${faces}${mob}${proc}${price}${note}`);
+    }
+    const an = d.anamnese as Record<string, unknown> | undefined;
+    const flags = anamneseFlags(an);
     if (flags.length) lines.push(`Anamnese odonto: ${flags.join(", ")}`);
+    const crit = anamneseAlerts(an).filter((x) => x.level === "critico").map((x) => x.title);
+    if (crit.length) lines.push(`Alertas: ${crit.join("; ")}`);
   }
 
   if (key === "cardiologia") {
