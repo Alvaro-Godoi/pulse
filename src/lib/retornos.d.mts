@@ -1,0 +1,32 @@
+export type RecallStatus = "agendado" | "sem_historico" | "adiado" | "vencido" | "a_vencer" | "em_dia";
+export const RECALL_INTERVALS: number[];
+export const DEFAULT_RECALL_MONTHS: number;
+export const DEFAULT_WINDOW_DAYS: number;
+export const DEFAULT_RECALL_TEMPLATE: string;
+export function isValidDateStr(s: unknown): boolean;
+export function daysInMonth(year: number, month: number): number;
+export function addMonthsToDateStr(dateStr: string, months: number): string;
+export function daysBetween(a: string, b: string): number;
+export function fullMonthsBetween(a: string, b: string): number;
+export function toSaoPauloDateStr(value: unknown): string | null;
+export function normalizeInterval(months: unknown): number;
+export function recallStatus(input: {
+  lastVisitDate: string | null;
+  intervalMonths: number;
+  today: string;
+  nextAppointmentDate?: string | null;
+  snoozeUntil?: string | null;
+  windowDays?: number;
+}): {
+  status: RecallStatus;
+  intervalMonths: number;
+  dueDate: string | null;
+  daysUntilDue: number | null;
+  monthsSinceVisit: number | null;
+  nextAppointmentDate: string | null;
+  snoozeUntil?: string;
+};
+export function formatMonths(n: number): string;
+export function formatDateBr(dateStr: string): string;
+export function renderRecallMessage(template: string, vars: { nome?: string; clinica?: string; meses?: number; link?: string; dataRetorno?: string | null }): string;
+export function sortRecalls<T extends { status: string; dueDate?: string | null; name?: string }>(items: T[]): T[];

@@ -8,6 +8,7 @@ import cors from "cors";
 import express from "express";
 import { createActiveClinicMiddleware, createAuthRouter, createRateLimiter, createRequireAuth, hardenInstallation } from "./auth.mjs";
 import { createClinicalRedactor, createFilaRouter } from "./fila.mjs";
+import { createOdontoRouter } from "./odonto-clinico.mjs";
 import { backfillClinicMembers, getDb, openDatabase } from "./db.mjs";
 import { createAdminRouter } from "./routes-admin.mjs";
 import { createGrowthAdminRouter, createPublicApiV1Router } from "./routes-growth.mjs";
@@ -115,6 +116,7 @@ export function createApp({
     "/api/admin",
     createFilaRouter(db, { requireAuth: createRequireAuth(db), activeClinic: createActiveClinicMiddleware(db), examesDir, ai }),
   );
+  app.use("/api/admin/odonto", createOdontoRouter(db, { requireAuth: createRequireAuth(db), activeClinic: createActiveClinicMiddleware(db), wa, team }));
   app.use("/api/admin/primeiro-acesso", createPrimeiroAcessoRouter(db));
   app.use("/api/admin/whatsapp", createWhatsAppAdminRouter(db, wa, ai, team));
   app.use("/api/admin", createAdminRouter(db));

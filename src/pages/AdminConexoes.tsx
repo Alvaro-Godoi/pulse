@@ -17,6 +17,7 @@ import {
   Trash2,
   Wifi,
   WifiOff,
+  LayoutGrid,
 } from "lucide-react";
 import {
   api,
@@ -30,6 +31,7 @@ import { navigate } from "../lib/router";
 import { AiAssistantPanel } from "../components/AiAssistantPanel";
 import { AcessosPanel } from "../components/AcessosPanel";
 import { TeamPanel } from "../components/TeamPanel";
+import { ModulosPanel } from "../components/ModulosPanel";
 import "../styles/whatsapp.css";
 import "../styles/configuracoes.css";
 
@@ -51,7 +53,7 @@ const STATUS_LABEL: Record<WaStatus["status"], string> = {
   disconnected: "Desconectado",
 };
 
-type BlocoId = "acessos" | "whatsapp" | "equipe" | "ia";
+type BlocoId = "acessos" | "whatsapp" | "equipe" | "ia" | "modulos";
 
 /** Bloco de configuração: vem fechado; abre ao clicar ou quando o link aponta para ele (#whatsapp, #equipe…). */
 const Bloco: React.FC<{
@@ -84,7 +86,7 @@ const Bloco: React.FC<{
   </details>
 );
 
-const BLOCOS: BlocoId[] = ["acessos", "whatsapp", "equipe", "ia"];
+const BLOCOS: BlocoId[] = ["acessos", "whatsapp", "equipe", "ia", "modulos"];
 const fromHash = (): BlocoId | null => {
   const h = window.location.hash.replace("#", "") as BlocoId;
   return BLOCOS.includes(h) ? h : null;
@@ -447,6 +449,17 @@ export const AdminConexoes: React.FC<{ context: AdminContextResponse }> = ({ con
         onToggle={toggle}
       >
         <AiAssistantPanel clinicId={context.clinic?.id} onNotice={flash} />
+      </Bloco>
+
+      <Bloco
+        id="modulos"
+        icon={<LayoutGrid size={18} />}
+        title="Módulos do menu"
+        desc="Esconda o que a clínica não usa (SUS, BPA...). Nada é apagado."
+        open={aberto.has("modulos")}
+        onToggle={toggle}
+      >
+        <ModulosPanel onNotice={flash} />
       </Bloco>
       </div>
     </div>

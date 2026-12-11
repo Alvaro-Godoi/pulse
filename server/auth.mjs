@@ -315,6 +315,8 @@ export function isAllowedByAccess(req) {
   if (path === "/context") return m === "GET";
   // Fila, tarefas, exames e anexos: o roteador de atendimento confere acesso por acao.
   if (/^\/(fila|tarefas|exames|anexos)(\/|$)/.test(path)) return true;
+  // Odontologia (periograma, retornos, preferências): o roteador confere acesso por ação.
+  if (/^\/odonto(\/|$)/.test(path)) return true;
   if (path === "/patients") return m === "GET" || m === "POST";
   // Ficha: recepcao recebe a versao sem dado clinico e nao grava campo clinico (ver filtros).
   if (/^\/patients\/[^/]+$/.test(path)) return m === "GET" || m === "PATCH";
