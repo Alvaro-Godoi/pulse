@@ -470,8 +470,15 @@ function createInstallments(db, clinic, c) {
   const patient = db.prepare("SELECT name FROM patients WHERE id = ?").get(c.patient_id);
   let already = 0;
   if (c.proposal_id) {
-    const prev = db.prepare("SELECT id, amount_cents FROM transactions WHERE proposal_id = ? AND clinic_id = ? AND status != 'cancelled'").all(c.proposal_id, clinic.id);
+    // O contrato aproveita o que a proposta já cobrou (pago ou vencendo até hoje, como a
+    // entrada do aceite). Parcelas futuras ainda não pagas do plano saem: o contrato refaz a divisão.
+    const prev = db.prepare("SELECT id, amount_cents, status, due_date FROM transactions WHERE proposal_id = ? AND clinic_id = ? AND status != 'cancelled'").all(c.proposal_id, clinic.id);
+    const hoje = today();
     for (const t of prev) {
+      if (t.status === "pending" && t.due_date > hoje) {
+        db.prepare("UPDATE transactions SET status = 'cancelled' WHERE id = ?").run(t.id);
+        continue;
+      }
       db.prepare("UPDATE transactions SET contract_id = ? WHERE id = ?").run(c.id, t.id);
       already += t.amount_cents;
     }

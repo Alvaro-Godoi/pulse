@@ -11,6 +11,8 @@ import os from "node:os";
 import path from "node:path";
 import { generateTotpCode } from "../server/totp.mjs";
 import { scoreNews2 } from "../src/lib/news2.mjs";
+import { formatReais } from "../server/plano-parcelas.mjs";
+import { addMonths as planAddMonths, buildSchedule, cleanItems as cleanPlanItems, cleanStages, installmentsLabelOf, treatmentStatusOf } from "../server/plano-tratamento.mjs";
 
 import {
   generatePixPayload,
@@ -61,6 +63,85 @@ async function test(name, fn) {
 }
 
 console.log("\n=== PULSO â€” SUITE DE TESTES AUTOMATIZADOS ===\n");
+
+await test("Plano de tratamento: parcelas somam o total ao centavo, datas mensais e entrada", async () => {
+  // Varredura: para qualquer total, entrada e número de parcelas, a soma bate com o valor final.
+  let casos = 0;
+  for (const finalCents of [1, 2, 99, 100, 101, 999, 1000, 33333, 100000, 123457, 9999999]) {
+    for (const depositCents of [0, 1, 50, Math.floor(finalCents / 3), finalCents - 1, finalCents]) {
+      if (depositCents < 0 || depositCents > finalCents) continue;
+      for (let n = 1; n <= 24; n++) {
+        const s = buildSchedule({ finalCents, depositCents, installments: n, firstDueDate: null, startDate: "2027-01-31" });
+        const soma = s.reduce((acc, p) => acc + p.amountCents, 0);
+        assert.equal(soma, finalCents, `soma ${finalCents}/${depositCents}/${n}`);
+        assert.ok(s.every((p) => Number.isInteger(p.amountCents) && p.amountCents >= 0), "centavos inteiros e não negativos");
+        const parcelas = s.filter((p) => p.kind === "parcela");
+        if (finalCents > depositCents) {
+          assert.equal(parcelas.length, n, "número de parcelas");
+          const valores = parcelas.map((p) => p.amountCents);
+          assert.ok(Math.max(...valores) - Math.min(...valores) < n, "parcelas diferem só pelos centavos da divisão");
+          assert.ok(valores.slice(1).every((v) => v === valores[1] || valores.length === 1), "da 2ª em diante, todas iguais");
+        } else {
+          assert.equal(parcelas.length, 0, "entrada cobre tudo: sem parcelas");
+        }
+        assert.equal(s.filter((p) => p.kind === "entrada").length, depositCents > 0 ? 1 : 0);
+        casos++;
+      }
+    }
+  }
+  assert.ok(casos > 1000, `casos testados: ${casos}`);
+
+  // Exemplo conferido à mão: R$ 1.000,00 em 3x sem entrada = 333,34 + 333,33 + 333,33.
+  const tres = buildSchedule({ finalCents: 100000, depositCents: 0, installments: 3, startDate: "2027-01-31" });
+  assert.deepEqual(tres.map((p) => p.amountCents), [33334, 33333, 33333]);
+  assert.deepEqual(tres.map((p) => p.dueDate), ["2027-01-31", "2027-02-28", "2027-03-31"], "fim de mês: 31/01, 28/02, 31/03");
+  // Com entrada: entrada hoje, 1ª parcela 30 dias depois.
+  const ent = buildSchedule({ finalCents: 250000, depositCents: 50000, installments: 4, startDate: "2027-05-10" });
+  assert.deepEqual(ent.map((p) => [p.kind, p.amountCents, p.dueDate]), [
+    ["entrada", 50000, "2027-05-10"],
+    ["parcela", 50000, "2027-06-10"],
+    ["parcela", 50000, "2027-07-10"],
+    ["parcela", 50000, "2027-08-10"],
+    ["parcela", 50000, "2027-09-10"],
+  ]);
+  // Data da 1ª parcela escolhida pela clínica; ano bissexto.
+  const bis = buildSchedule({ finalCents: 30000, depositCents: 0, installments: 2, firstDueDate: "2028-01-31", startDate: "2027-12-01" });
+  assert.deepEqual(bis.map((p) => p.dueDate), ["2028-01-31", "2028-02-29"]);
+  assert.equal(planAddMonths("2027-12-15", 1), "2028-01-15", "virada de ano");
+  // Limites: parcelas fora de 1..24 são ajustadas.
+  assert.equal(buildSchedule({ finalCents: 1000, depositCents: 0, installments: 0, startDate: "2027-01-01" }).length, 1);
+  assert.equal(buildSchedule({ finalCents: 100000, depositCents: 0, installments: 99, startDate: "2027-01-01" }).length, 24);
+
+  // Texto do parcelamento mostra a conta real.
+  assert.equal(installmentsLabelOf({ finalCents: 100000, depositCents: 0, installments: 3 }), "3x de R$ 333,33 (1ª de R$ 333,34)");
+  assert.equal(installmentsLabelOf({ finalCents: 90000, depositCents: 0, installments: 3 }), "3x de R$ 300,00");
+  assert.equal(installmentsLabelOf({ finalCents: 90000, depositCents: 10000, installments: 1 }), "Entrada de R$ 100,00 + saldo de R$ 800,00");
+  assert.equal(formatReais(5), "R$ 0,05");
+  assert.equal(formatReais(100000000), "R$ 1.000.000,00");
+  assert.equal(installmentsLabelOf({ finalCents: 250000, depositCents: 50000, installments: 4 }), "Entrada de R$ 500,00 + 4x de R$ 500,00");
+  assert.equal(installmentsLabelOf({ finalCents: 123456789, depositCents: 0, installments: 1 }), "R$ 1.234.567,89 à vista");
+
+  // Etapas e itens: aceita "title" (tela antiga), dente FDI e faces válidas.
+  const stages = cleanStages([{ title: "Urgência" }, "Restaurações", { title: "" }]);
+  assert.deepEqual(stages.map((x) => x.title), ["Urgência", "Restaurações"]);
+  assert.deepEqual(cleanStages([]).map((x) => x.title), ["Plano de tratamento"]);
+  const items = cleanPlanItems([
+    { title: "Restauração", qty: 2, unitCents: 18000, tooth: "36", faces: ["o", "M", "X", "O"], stage: stages[1].key },
+    { name: "Sem etapa válida", unitCents: 100, stage: "nao-existe" },
+    { name: "", unitCents: 999 },
+    { name: "Negativo", qty: -3, unitCents: -500 },
+  ], stages);
+  assert.equal(items.length, 3, "item sem nome sai");
+  assert.equal(items[0].name, "Restauração");
+  assert.deepEqual(items[0].faces, ["O", "M"]);
+  assert.equal(items[0].tooth, "36");
+  assert.equal(items[1].stage, stages[0].key, "etapa desconhecida cai na primeira");
+  assert.equal(items[2].qty, 1);
+  assert.equal(items[2].unit_cents, 0);
+  assert.equal(treatmentStatusOf([{ status: "pending" }, { status: "pending" }]), "not_started");
+  assert.equal(treatmentStatusOf([{ status: "done" }, { status: "pending" }]), "in_progress");
+  assert.equal(treatmentStatusOf([{ status: "done" }, { status: "done" }]), "completed");
+});
 
 await test("NEWS2: limites da tabela, Escala 2, oxigênio suplementar e dados incompletos", async () => {
   const complete = { respiratoryRate: 16, oxygenSaturation: 97, saturationScale: 1, oxygenStatus: "air", systolicBloodPressure: 120, pulse: 70, temperature: 37, consciousness: "alert" };
@@ -4599,6 +4680,110 @@ try {
     assert.equal(patLine.slice(247, 277).trimEnd(), "Bela Vista");
     assert.equal(patLine.slice(277, 288), "11966554433");
     assert.equal(patLine.slice(288, 328).trimEnd(), "paciente.exemplo@example.test");
+  });
+
+  await test("Plano de tratamento odontológico: etapas, dentes, desconto, entrada + parcelas no Financeiro, andamento e cancelamento", async () => {
+    const H = { "Content-Type": "application/json", Cookie: adminCookie, "X-Clinic-Id": clinicA.id };
+    const pat = db.prepare("SELECT id, name FROM patients WHERE clinic_id = ? LIMIT 1").get(clinicA.id);
+    const body = {
+      title: "Plano odontológico",
+      stages: [{ key: "urg", title: "Urgência" }, { key: "rest", title: "Restaurações" }],
+      items: [
+        { title: "Tratamento endodôntico", qty: 1, unitCents: 90000, tooth: "46", stage: "urg" },
+        { title: "Restauração em resina", qty: 2, unitCents: 18050, tooth: "36", faces: ["O", "M"], stage: "rest" },
+        { title: "Profilaxia", qty: 1, unitCents: 15000, stage: "rest" },
+      ],
+      discountCents: 10000,
+      depositCents: 20000,
+      installments: 3,
+      paymentMethod: "cartao_credito",
+    };
+    const created = await httpJson(`/api/admin/patients/${pat.id}/proposals`, { method: "POST", headers: H, body: JSON.stringify(body) });
+    assert.equal(created.status, 201, JSON.stringify(created.json));
+    const pr = created.json.proposal;
+    // 900,00 + 2 × 180,50 + 150,00 = 1.411,00; − 100,00 desconto = 1.311,00.
+    assert.equal(pr.totalCents, 141100, "total = soma dos procedimentos");
+    assert.equal(pr.finalCents, 131100);
+    assert.equal(pr.items.length, 3, "itens com 'title' são aceitos");
+    assert.equal(pr.items[1].tooth, "36");
+    assert.deepEqual(pr.stages.map((s) => s.title), ["Urgência", "Restaurações"]);
+    assert.equal(pr.installmentsCount, 3);
+    assert.equal(pr.paymentSchedule.reduce((n, p) => n + p.amountCents, 0), 131100, "cronograma soma o valor final");
+    // 1.311,00 − 200,00 = 1.111,00 em 3x: 370,34 + 370,33 + 370,33.
+    assert.deepEqual(pr.paymentSchedule.map((p) => p.amountCents), [20000, 37034, 37033, 37033]);
+    assert.equal(pr.installmentsLabel, "Entrada de R$ 200,00 + 3x de R$ 370,33 (1ª de R$ 370,34)");
+
+    // Total enviado pelo cliente não vence a soma dos itens.
+    const mentira = await httpJson(`/api/admin/patients/${pat.id}/proposals`, { method: "POST", headers: H, body: JSON.stringify({ ...body, totalCents: 1 }) });
+    assert.equal(mentira.json.proposal.totalCents, 141100);
+
+    // Andamento só depois da aprovação.
+    assert.equal((await httpJson(`/api/admin/proposals/${pr.id}/items/0`, { method: "PATCH", headers: H, body: JSON.stringify({ status: "done" }) })).status, 409);
+
+    // Edição antes da aprovação recalcula tudo.
+    const ed = await httpJson(`/api/admin/proposals/${pr.id}`, { method: "PATCH", headers: H, body: JSON.stringify({ discountCents: 11100, installments: 2 }) });
+    assert.equal(ed.status, 200, JSON.stringify(ed.json));
+    assert.equal(ed.json.proposal.finalCents, 130000);
+    assert.deepEqual(ed.json.proposal.paymentSchedule.map((p) => p.amountCents), [20000, 55000, 55000]);
+    assert.equal((await httpJson(`/api/admin/proposals/${pr.id}`, { method: "PATCH", headers: H, body: JSON.stringify({ items: [] }) })).json.code, "INVALID_ITEMS");
+    assert.equal((await httpJson(`/api/admin/proposals/${pr.id}`, { method: "PATCH", headers: H, body: JSON.stringify({ firstDueDate: "2027-02-30" }) })).json.code, "INVALID_DATE");
+
+    // Paciente vê etapas, cronograma e o Pix da entrada.
+    const pub = await httpJson(`/api/public/proposal/${pr.token}`);
+    assert.equal(pub.status, 200);
+    assert.equal(pub.json.proposal.stages.length, 2);
+    assert.equal(pub.json.proposal.paymentSchedule.length, 3);
+    if (pub.json.pix) assert.equal(pub.json.pix.amountCents, 20000, "Pix cobra só a entrada");
+
+    // Aceite público: entrada + 2 parcelas no Financeiro, soma = valor final. Aceitar de novo não duplica.
+    const ac = await httpJson(`/api/public/proposal/${pr.token}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "accept" }) });
+    assert.equal(ac.status, 200, JSON.stringify(ac.json));
+    await httpJson(`/api/public/proposal/${pr.token}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "accept" }) });
+    const txs = db.prepare("SELECT * FROM transactions WHERE proposal_id = ? ORDER BY due_date, description").all(pr.id);
+    assert.equal(txs.length, 3, "entrada + 2 parcelas, sem duplicar");
+    assert.equal(txs.reduce((n, t) => n + t.amount_cents, 0), 130000);
+    assert.ok(txs.every((t) => t.status === "pending" && t.category === "plano" && t.patient_id === pat.id));
+    assert.match(txs[0].description, /^Entrada · Plano odontológico/);
+    assert.equal(txs[0].method, "pix");
+    assert.ok(txs.slice(1).every((t) => t.method === "cartao_credito" && /^Parcela [12]\/2/.test(t.description)));
+    assert.ok(txs[1].due_date > txs[0].due_date && txs[2].due_date > txs[1].due_date, "vencimentos mensais");
+
+    // Plano aprovado fica travado para valores.
+    assert.equal((await httpJson(`/api/admin/proposals/${pr.id}`, { method: "PATCH", headers: H, body: JSON.stringify({ discountCents: 0 }) })).json.code, "PROPOSAL_LOCKED");
+    assert.equal((await httpJson(`/api/admin/proposals/${pr.id}`, { method: "PATCH", headers: H, body: JSON.stringify({ status: "sent" }) })).json.code, "PROPOSAL_ALREADY_ACCEPTED");
+
+    // Andamento: não iniciado → em andamento → concluído.
+    const det0 = await httpJson(`/api/admin/proposals?status=accepted`, { headers: H });
+    assert.equal(det0.json.proposals.find((p) => p.id === pr.id).treatmentStatus, "not_started");
+    const s1 = await httpJson(`/api/admin/proposals/${pr.id}/items/0`, { method: "PATCH", headers: H, body: JSON.stringify({ status: "in_progress" }) });
+    assert.equal(s1.json.proposal.treatmentStatus, "in_progress");
+    assert.ok(s1.json.proposal.treatmentStartedAt);
+    assert.equal((await httpJson(`/api/admin/proposals/${pr.id}/items/9`, { method: "PATCH", headers: H, body: JSON.stringify({ status: "done" }) })).status, 404);
+    assert.equal((await httpJson(`/api/admin/proposals/${pr.id}/items/0`, { method: "PATCH", headers: H, body: JSON.stringify({ status: "feito" }) })).status, 400);
+    let last;
+    for (const i of [0, 1, 2]) last = await httpJson(`/api/admin/proposals/${pr.id}/items/${i}`, { method: "PATCH", headers: H, body: JSON.stringify({ status: "done" }) });
+    assert.equal(last.json.proposal.treatmentStatus, "completed");
+    assert.ok(last.json.proposal.items.every((it) => it.status === "done" && it.doneAt));
+    const reab = await httpJson(`/api/admin/proposals/${pr.id}/items/2`, { method: "PATCH", headers: H, body: JSON.stringify({ status: "pending" }) });
+    assert.equal(reab.json.proposal.treatmentStatus, "in_progress");
+    assert.equal(reab.json.proposal.treatmentCompletedAt, null);
+
+    // Desistência: pago continua pago, o que falta pagar é cancelado.
+    db.prepare("UPDATE transactions SET status = 'paid', paid_at = ? WHERE id = ?").run(new Date().toISOString(), txs[0].id);
+    const canc = await httpJson(`/api/admin/proposals/${pr.id}`, { method: "PATCH", headers: H, body: JSON.stringify({ status: "declined" }) });
+    assert.equal(canc.status, 200);
+    const after = db.prepare("SELECT id, status FROM transactions WHERE proposal_id = ? ORDER BY due_date").all(pr.id);
+    assert.deepEqual(after.map((t) => t.status), ["paid", "cancelled", "cancelled"]);
+    assert.equal((await httpJson(`/api/public/proposal/${pr.token}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "accept" }) })).json.code, "PROPOSAL_UNAVAILABLE");
+
+    // Sem entrada e 1ª parcela no futuro: nada de Pix no aceite, parcelas na data escolhida.
+    const fut = await httpJson(`/api/admin/patients/${pat.id}/proposals`, { method: "POST", headers: H, body: JSON.stringify({ title: "Plano sem entrada", items: [{ name: "Coroa", unitCents: 100000 }], depositCents: 0, installments: 3, firstDueDate: "2031-01-31" }) });
+    assert.equal(fut.status, 201, JSON.stringify(fut.json));
+    const futPub = await httpJson(`/api/public/proposal/${fut.json.proposal.token}`);
+    assert.equal(futPub.json.pix, null, "sem cobrança hoje, sem Pix");
+    await httpJson(`/api/admin/proposals/${fut.json.proposal.id}`, { method: "PATCH", headers: H, body: JSON.stringify({ status: "accepted" }) });
+    const ftx = db.prepare("SELECT amount_cents, due_date FROM transactions WHERE proposal_id = ? ORDER BY due_date").all(fut.json.proposal.id);
+    assert.deepEqual(ftx.map((t) => [t.amount_cents, t.due_date]), [[33334, "2031-01-31"], [33333, "2031-02-28"], [33333, "2031-03-31"]]);
   });
 
   await test("Segurança/token da API: só pelo cabeçalho, não entra no painel e tentativas erradas em sequência são limitadas (429)", async () => {

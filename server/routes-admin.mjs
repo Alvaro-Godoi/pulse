@@ -20,6 +20,19 @@ import {
   toSaoPauloIso,
 } from "./routes-public.mjs";
 import { dispatchWebhookEvent } from "./webhooks.mjs";
+import {
+  ITEM_STATUSES,
+  MAX_INSTALLMENTS,
+  PAYMENT_METHODS,
+  cleanItems as cleanPlanItems,
+  cleanStages,
+  createPlanCharges,
+  formatPlanFields,
+  installmentsLabelOf,
+  markTreatmentAccepted,
+  treatmentStatusOf,
+  validDate as validPlanDate,
+} from "./plano-tratamento.mjs";
 import { openSusDatabase, resolveSusDbPath, validateAntiGlosa } from "./datasus.mjs";
 import { countClinicSusAlerts } from "./sus-clinica.mjs";
 import { touchProblemFromNote } from "./problemas.mjs";
@@ -465,12 +478,7 @@ function formatClinicalNote(row) {
 }
 
 function formatProposal(row, baseOrigin = "") {
-  const items = safeJsonParse(row.items_json, []).map((it) => ({
-    name: it.name || "",
-    description: it.description || "",
-    qty: Number(it.qty || 1),
-    unitCents: Number(it.unit_cents ?? it.unitCents ?? 0),
-  }));
+  const plan = formatPlanFields(row);
   const publicPath = `/p/${row.token}`;
   const publicUrl = baseOrigin ? `${baseOrigin}${publicPath}` : publicPath;
   const patientName = row.patient_name || "";
@@ -497,7 +505,7 @@ function formatProposal(row, baseOrigin = "") {
     whatsappShareUrl,
     title: row.title,
     summary: row.summary,
-    items,
+    ...plan,
     totalCents: row.total_cents,
     discountCents: row.discount_cents,
     finalCents: row.final_cents,
@@ -4665,19 +4673,14 @@ export function createAdminRouter(db) {
         });
       }
 
-      const rawItems = Array.isArray(body.items) ? body.items : [];
-      const items = rawItems
-        .map((it) => ({
-          name: String(it?.name || "").trim().slice(0, 160),
-          description: String(it?.description || "").trim().slice(0, 300),
-          qty: Math.max(1, Number(it?.qty || 1)),
-          unit_cents: Math.max(0, Number(it?.unitCents ?? it?.unit_cents ?? 0)),
-        }))
-        .filter((it) => it.name.length > 0);
+      // Etapas e procedimentos do plano (aceita "title" ou "name" em cada item).
+      const stages = cleanStages(body.stages);
+      const items = cleanPlanItems(body.items, stages).map((it) => ({ ...it, status: "pending", done_at: null }));
 
       const itemsSumCents = items.reduce((acc, it) => acc + it.qty * it.unit_cents, 0);
-      const totalCents = Math.max(0, Number(body.totalCents ?? itemsSumCents));
-      const discountCents = Math.min(totalCents, Math.max(0, Number(body.discountCents ?? 0)));
+      // Com preços nos itens, o total é a soma deles (o paciente vê a mesma conta na página).
+      const totalCents = itemsSumCents > 0 ? itemsSumCents : Math.max(0, Math.round(Number(body.totalCents) || 0));
+      const discountCents = Math.min(totalCents, Math.max(0, Math.round(Number(body.discountCents ?? 0)) || 0));
       const finalCents = Math.max(0, totalCents - discountCents);
 
       if (finalCents <= 0) {
@@ -4689,10 +4692,21 @@ export function createAdminRouter(db) {
 
       const depositCents =
         body.depositCents !== undefined
-          ? Math.min(finalCents, Math.max(0, Number(body.depositCents)))
+          ? Math.min(finalCents, Math.max(0, Math.round(Number(body.depositCents)) || 0))
           : clinic.deposit_required
             ? Math.round(finalCents * 0.2)
             : 0;
+
+      const installmentsCount = Math.min(MAX_INSTALLMENTS, Math.max(1, Math.round(Number(body.installments ?? body.installmentsCount ?? 1)) || 1));
+      const firstDueDate = body.firstDueDate ? validPlanDate(body.firstDueDate) : null;
+      if (body.firstDueDate && !firstDueDate) {
+        return res.status(400).json({ error: "Data da 1ª parcela inválida.", code: "INVALID_DATE" });
+      }
+      const paymentMethod = PAYMENT_METHODS.includes(body.paymentMethod) ? body.paymentMethod : "pix";
+      // Sem texto da clínica, o parcelamento mostrado é a conta real (nada de condição inventada).
+      const installmentsLabel = String(
+        body.installmentsLabel || installmentsLabelOf({ finalCents, depositCents, installments: installmentsCount }),
+      ).trim().slice(0, 180);
 
       let professionalId = null;
       if (body.professionalId) {
@@ -4734,8 +4748,9 @@ export function createAdminRouter(db) {
           id, clinic_id, patient_id, professional_id, token, title, summary,
           items_json, total_cents, discount_cents, final_cents, deposit_cents,
           installments_label, guarantee_text, status, pix_txid, pix_payload,
-          valid_until, sent_at, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          valid_until, sent_at, created_at, updated_at,
+          stages_json, installments_count, first_due_date, payment_method
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).run(
         proposalId,
         clinic.id,
@@ -4749,8 +4764,9 @@ export function createAdminRouter(db) {
         discountCents,
         finalCents,
         depositCents,
-        String(body.installmentsLabel || "Ate 6x sem juros ou 10% a vista no Pix").trim().slice(0, 180),
-        String(body.guaranteeText || "Acompanhamento de retorno incluso por 90 dias.").trim().slice(0, 400),
+        installmentsLabel,
+        // Garantia só aparece se a clínica escrever uma (antes vinha um texto pronto).
+        String(body.guaranteeText ?? "").trim().slice(0, 400),
         status,
         pixTxid,
         pixPayload,
@@ -4758,6 +4774,10 @@ export function createAdminRouter(db) {
         status === "sent" ? nowIso : null,
         nowIso,
         nowIso,
+        JSON.stringify(stages),
+        installmentsCount,
+        firstDueDate,
+        paymentMethod,
       );
 
       const nextEstimated = Math.max(Number(patient.estimated_value_cents || 0), finalCents);
@@ -4826,71 +4846,149 @@ export function createAdminRouter(db) {
       }
       nextStatus = body.status;
     }
+    // Plano aprovado só pode ser cancelado (paciente desistiu): vira "recusado" e as
+    // cobranças ainda não pagas são canceladas. O que já foi pago continua no Financeiro.
+    if (current.status === "accepted" && nextStatus !== "accepted" && nextStatus !== "declined") {
+      return res.status(409).json({
+        error: "Plano aprovado só pode ser cancelado (marcar como recusado).",
+        code: "PROPOSAL_ALREADY_ACCEPTED",
+      });
+    }
+    const cancellingAccepted = current.status === "accepted" && nextStatus === "declined";
+
+    // Valores e procedimentos só mudam antes da aprovação: depois, o Financeiro já foi lançado.
+    const PLAN_FIELDS = ["items", "stages", "discountCents", "depositCents", "installments", "installmentsCount", "firstDueDate", "paymentMethod", "installmentsLabel"];
+    const wantsPlanEdit = PLAN_FIELDS.some((k) => body[k] !== undefined);
+    if (wantsPlanEdit && current.status === "accepted") {
+      return res.status(409).json({
+        error: "Plano aprovado: valores e procedimentos não podem mais ser alterados. Crie um novo orçamento para o que mudou.",
+        code: "PROPOSAL_LOCKED",
+      });
+    }
+
+    let plan = null;
+    if (wantsPlanEdit) {
+      const stages = body.stages !== undefined ? cleanStages(body.stages) : cleanStages(safeJsonParse(current.stages_json, []));
+      const items = (body.items !== undefined ? cleanPlanItems(body.items, stages) : cleanPlanItems(safeJsonParse(current.items_json, []), stages))
+        .map((it) => ({ ...it, status: "pending", done_at: null }));
+      if (!items.length) {
+        return res.status(400).json({ error: "Coloque ao menos um procedimento no plano.", code: "INVALID_ITEMS" });
+      }
+      const itemsSum = items.reduce((acc, it) => acc + it.qty * it.unit_cents, 0);
+      const totalCents = itemsSum > 0 ? itemsSum : current.total_cents;
+      const discountCents = Math.min(totalCents, Math.max(0, Math.round(Number(body.discountCents ?? current.discount_cents) || 0)));
+      const finalCents = totalCents - discountCents;
+      if (finalCents <= 0) {
+        return res.status(400).json({ error: "A proposta precisa ter valor final maior que R$ 0,00.", code: "INVALID_AMOUNT" });
+      }
+      const depositCents = Math.min(finalCents, Math.max(0, Math.round(Number(body.depositCents ?? current.deposit_cents) || 0)));
+      const installmentsCount = Math.min(
+        MAX_INSTALLMENTS,
+        Math.max(1, Math.round(Number(body.installments ?? body.installmentsCount ?? current.installments_count ?? 1)) || 1),
+      );
+      let firstDueDate = current.first_due_date;
+      if (body.firstDueDate !== undefined) {
+        firstDueDate = body.firstDueDate ? validPlanDate(body.firstDueDate) : null;
+        if (body.firstDueDate && !firstDueDate) {
+          return res.status(400).json({ error: "Data da 1ª parcela inválida.", code: "INVALID_DATE" });
+        }
+      }
+      const paymentMethod = body.paymentMethod !== undefined
+        ? (PAYMENT_METHODS.includes(body.paymentMethod) ? body.paymentMethod : null)
+        : current.payment_method || "pix";
+      if (!paymentMethod) {
+        return res.status(400).json({ error: "Forma de pagamento inválida.", code: "INVALID_METHOD" });
+      }
+      const installmentsLabel = String(
+        body.installmentsLabel || installmentsLabelOf({ finalCents, depositCents, installments: installmentsCount }),
+      ).trim().slice(0, 180);
+      plan = { stages, items, totalCents, discountCents, finalCents, depositCents, installmentsCount, firstDueDate, paymentMethod, installmentsLabel };
+    }
 
     const nowIso = new Date().toISOString();
     const sentAt = nextStatus === "sent" && !current.sent_at ? nowIso : current.sent_at;
     const acceptedAt = nextStatus === "accepted" && !current.accepted_at ? nowIso : current.accepted_at;
 
-    db.prepare(`
-      UPDATE proposals
-      SET
-        title = ?,
-        summary = ?,
-        status = ?,
-        sent_at = ?,
-        accepted_at = ?,
-        valid_until = ?,
-        updated_at = ?
-      WHERE id = ?
-    `).run(
-      body.title !== undefined ? String(body.title).trim().slice(0, 180) : current.title,
-      body.summary !== undefined ? String(body.summary).trim().slice(0, 1000) : current.summary,
-      nextStatus,
-      sentAt,
-      acceptedAt,
-      body.validUntil !== undefined ? String(body.validUntil).trim().slice(0, 10) : current.valid_until,
-      nowIso,
-      current.id,
-    );
-
-    if (nextStatus === "accepted" && current.status !== "accepted") {
-      promotePatientStage(
-        db,
-        current.patient_id,
-        "em_tratamento",
-        `Proposta aceita: ${current.title}`,
-        req.user?.name || "admin",
+    db.exec("BEGIN");
+    try {
+      db.prepare(`
+        UPDATE proposals
+        SET
+          title = ?,
+          summary = ?,
+          status = ?,
+          sent_at = ?,
+          accepted_at = ?,
+          valid_until = ?,
+          updated_at = ?
+        WHERE id = ?
+      `).run(
+        body.title !== undefined ? String(body.title).trim().slice(0, 180) : current.title,
+        body.summary !== undefined ? String(body.summary).trim().slice(0, 1000) : current.summary,
+        nextStatus,
+        sentAt,
+        acceptedAt,
+        body.validUntil !== undefined ? String(body.validUntil).trim().slice(0, 10) : current.valid_until,
+        nowIso,
+        current.id,
       );
 
-      const existingTx = db
-        .prepare("SELECT id FROM transactions WHERE proposal_id = ? LIMIT 1")
-        .get(current.id);
-      if (!existingTx) {
+      if (plan) {
+        // O Pix gerado na criação era do valor antigo da entrada: a página pública gera outro.
+        const depositChanged = plan.depositCents !== current.deposit_cents;
         db.prepare(`
-          INSERT INTO transactions (
-            id, clinic_id, patient_id, proposal_id, professional_id,
-            type, category, description, amount_cents, method, status,
-            pix_txid, pix_payload, due_date, created_at
-          ) VALUES (?, ?, ?, ?, ?, 'income', 'plano', ?, ?, 'pix', 'pending', ?, ?, ?, ?)
+          UPDATE proposals
+          SET stages_json = ?, items_json = ?, total_cents = ?, discount_cents = ?, final_cents = ?,
+              deposit_cents = ?, installments_count = ?, first_due_date = ?, payment_method = ?,
+              installments_label = ?,
+              pix_txid = CASE WHEN ? THEN '' ELSE pix_txid END,
+              pix_payload = CASE WHEN ? THEN '' ELSE pix_payload END
+          WHERE id = ?
         `).run(
-          makeId("tx"),
-          clinic.id,
-          current.patient_id,
+          JSON.stringify(plan.stages),
+          JSON.stringify(plan.items),
+          plan.totalCents,
+          plan.discountCents,
+          plan.finalCents,
+          plan.depositCents,
+          plan.installmentsCount,
+          plan.firstDueDate,
+          plan.paymentMethod,
+          plan.installmentsLabel,
+          depositChanged ? 1 : 0,
+          depositChanged ? 1 : 0,
           current.id,
-          current.professional_id,
-          `Plano · ${current.title}`,
-          current.deposit_cents > 0 ? current.deposit_cents : current.final_cents,
-          current.pix_txid || "",
-          current.pix_payload || "",
-          getSaoPauloTodayDateStr(),
-          nowIso,
         );
       }
 
+      if (cancellingAccepted) {
+        db.prepare("UPDATE transactions SET status = 'cancelled' WHERE proposal_id = ? AND clinic_id = ? AND status = 'pending'").run(current.id, clinic.id);
+      }
+
+      if (nextStatus === "accepted" && current.status !== "accepted") {
+        promotePatientStage(
+          db,
+          current.patient_id,
+          "em_tratamento",
+          `Proposta aceita: ${current.title}`,
+          req.user?.name || "admin",
+        );
+        const fresh = db.prepare("SELECT * FROM proposals WHERE id = ?").get(current.id);
+        const patientName = db.prepare("SELECT name FROM patients WHERE id = ?").get(current.patient_id)?.name || "";
+        createPlanCharges(db, fresh, { patientName, nowIso });
+        markTreatmentAccepted(db, current.id, nowIso);
+      }
+      db.exec("COMMIT");
+    } catch (err) {
+      db.exec("ROLLBACK");
+      throw err;
+    }
+
+    if (nextStatus === "accepted" && current.status !== "accepted") {
       dispatchWebhookEvent(db, clinic.id, "proposal.accepted", {
         proposalId: current.id,
         patientId: current.patient_id,
-        finalCents: current.final_cents,
+        finalCents: plan ? plan.finalCents : current.final_cents,
       });
     }
 
@@ -4904,6 +5002,63 @@ export function createAdminRouter(db) {
       `)
       .get(current.id);
 
+    return res.json({ proposal: formatProposal(updated, baseOrigin) });
+  });
+
+  /**
+   * PATCH /api/admin/proposals/:id/items/:index
+   * Andamento do plano aprovado: { status: "pending" | "in_progress" | "done" }.
+   */
+  router.patch("/proposals/:id/items/:index", (req, res) => {
+    const clinic = req.clinic;
+    const baseOrigin = getBaseOrigin(req);
+    const current = db
+      .prepare("SELECT * FROM proposals WHERE id = ? AND clinic_id = ? LIMIT 1")
+      .get(req.params.id, clinic.id);
+    if (!current) {
+      return res.status(404).json({ error: "Proposta nao encontrada.", code: "NOT_FOUND" });
+    }
+    if (current.status !== "accepted") {
+      return res.status(409).json({
+        error: "O andamento só pode ser marcado depois que o plano for aprovado.",
+        code: "PROPOSAL_NOT_ACCEPTED",
+      });
+    }
+    const status = String(req.body?.status || "");
+    if (!ITEM_STATUSES.includes(status)) {
+      return res.status(400).json({ error: "Situação do procedimento inválida.", code: "INVALID_STATUS" });
+    }
+    const items = safeJsonParse(current.items_json, []);
+    const index = Number(req.params.index);
+    if (!Number.isInteger(index) || index < 0 || index >= items.length) {
+      return res.status(404).json({ error: "Procedimento não encontrado neste plano.", code: "ITEM_NOT_FOUND" });
+    }
+    const nowIso = new Date().toISOString();
+    items[index] = { ...items[index], status, done_at: status === "done" ? items[index].done_at || nowIso : null };
+    const treatment = treatmentStatusOf(items.map((it) => ({ status: ITEM_STATUSES.includes(it.status) ? it.status : "pending" })));
+    const startedAt = treatment !== "not_started" ? current.treatment_started_at || nowIso : current.treatment_started_at;
+    const completedAt = treatment === "completed" ? current.treatment_completed_at || nowIso : null;
+    db.prepare(`
+      UPDATE proposals
+      SET items_json = ?, treatment_status = ?, treatment_started_at = ?, treatment_completed_at = ?, updated_at = ?
+      WHERE id = ?
+    `).run(JSON.stringify(items), treatment, startedAt, completedAt, nowIso, current.id);
+    audit(db, req, "proposal.item_status", {
+      userId: req.user?.id,
+      clinicId: clinic.id,
+      status: 200,
+      meta: { proposalId: current.id, index, itemStatus: status, treatmentStatus: treatment },
+    });
+
+    const updated = db
+      .prepare(`
+        SELECT pr.*, p.name AS patient_name, p.phone AS patient_phone, prof.name AS professional_name
+        FROM proposals pr
+        JOIN patients p ON p.id = pr.patient_id
+        LEFT JOIN professionals prof ON prof.id = pr.professional_id
+        WHERE pr.id = ?
+      `)
+      .get(current.id);
     return res.json({ proposal: formatProposal(updated, baseOrigin) });
   });
 

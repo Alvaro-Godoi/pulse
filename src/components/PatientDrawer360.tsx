@@ -35,6 +35,7 @@ import { FolhaDeRosto } from "./FolhaDeRosto";
 import { ConsentimentosPanel } from "./ConsentimentosPanel";
 import { DocumentoClinico, type DocPrescriptionItem } from "./DocumentoClinico";
 import { OdontogramaPanel } from "./especialidades/OdontogramaPanel";
+import { PlanoTratamento, type PlanPrefill, type PlanProposal } from "./PlanoTratamento";
 import { CardioPanel, type CardioHistoryPoint } from "./especialidades/CardioPanel";
 import { FisioPanel } from "./especialidades/FisioPanel";
 import { SpecialtySummary } from "./especialidades/SpecialtySummary";
@@ -158,16 +159,7 @@ interface PatientDetailPayload {
     content?: string;
     noteType?: string;
   }>;
-  proposals?: Array<{
-    id: string;
-    token: string;
-    title: string;
-    status: string;
-    totalCents: number;
-    createdAt: string;
-    publicUrl?: string;
-    items?: Array<{ title: string; qty?: number; unitCents?: number; totalCents?: number }>;
-  }>;
+  proposals?: PlanProposal[];
   transactions?: Array<{
     id: string;
     description: string;
@@ -355,13 +347,8 @@ export const PatientDrawer360: React.FC<{
   }>>>({});
   const [cdsOverrideReason, setCdsOverrideReason] = useState("");
 
-  // Nova Proposta
-  const [propTitle, setPropTitle] = useState("");
-  const [propNotes, setPropNotes] = useState("");
-  const [propItems, setPropItems] = useState<Array<{ title: string; qty: number; unitReais: string }>>([
-    { title: "", qty: 1, unitReais: "" },
-  ]);
-  const [copiedToken, setCopiedToken] = useState<string | null>(null);
+  // Plano de tratamento: o odontograma preenche o formulário da aba Planos.
+  const [planPrefill, setPlanPrefill] = useState<PlanPrefill | null>(null);
 
   // Acesso emergencial (break-glass) quando a clínica usa escopo restrito por profissional
   const [scopeRestricted, setScopeRestricted] = useState<string | null>(null);
@@ -492,7 +479,15 @@ export const PatientDrawer360: React.FC<{
     }
   };
 
+  // Volta para a aba inicial só quando troca de paciente. Antes, qualquer recarga da tela
+  // de trás (ex.: depois de salvar um plano) jogava o usuário de volta para a Folha de rosto.
+  const resetForPatientRef = useRef<string | null>(null);
   useEffect(() => {
+    if (patientId && resetForPatientRef.current === patientId) {
+      loadPatient();
+      return;
+    }
+    resetForPatientRef.current = patientId || null;
     if (patientId) {
       setTab(canSeeClinical(accesses) ? (atendimento ? "prontuario" : "folha") : "resumo");
       setDesfecho((d) => ({ ...d, open: false, tipo: "liberar", recado: "", encaminhamento: "" }));
@@ -779,44 +774,6 @@ export const PatientDrawer360: React.FC<{
     } catch (err) {
       setFeedback({ kind: "err", msg: err instanceof Error ? err.message : "Erro ao registrar nota." });
     }
-  };
-
-  const handleCreateProposal = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!patient) return;
-    const validItems = propItems
-      .filter((it) => it.title.trim())
-      .map((it) => ({
-        title: it.title.trim(),
-        qty: Math.max(1, Number(it.qty) || 1),
-        unitCents: Math.round((parseFloat(it.unitReais.replace(",", ".")) || 0) * 100),
-      }));
-    if (!propTitle.trim() || validItems.length === 0) {
-      setFeedback({ kind: "err", msg: "Informe o título e ao menos um item do plano." });
-      return;
-    }
-    try {
-      await api.admin.createProposal(patient.id, {
-        title: propTitle.trim(),
-        notes: propNotes.trim(),
-        items: validItems,
-      });
-      setPropTitle("");
-      setPropNotes("");
-      setPropItems([{ title: "", qty: 1, unitReais: "" }]);
-      setFeedback({ kind: "ok", msg: "Proposta criada com link Pix pronto." });
-      await loadPatient();
-      onChanged();
-    } catch (err) {
-      setFeedback({ kind: "err", msg: err instanceof Error ? err.message : "Erro ao criar proposta." });
-    }
-  };
-
-  const copyProposalLink = (token: string) => {
-    const url = `${window.location.origin}/p/${token}`;
-    navigator.clipboard?.writeText(url).catch(() => {});
-    setCopiedToken(token);
-    window.setTimeout(() => setCopiedToken(null), 2000);
   };
 
   const finalizar = async () => {
@@ -1513,11 +1470,15 @@ export const PatientDrawer360: React.FC<{
                             const lastOd = (data?.notes || []).find((n) => n.specialtyKey === "odontologia")?.specialtyData as OdontoData | undefined;
                             return lastOd?.teeth as Record<string, ToothEntry> | undefined;
                           })()}
-                          onCreateProposalFromTeeth={(items) => {
-                            setPropTitle(`Plano Odontológico — ${patient?.name || "Paciente"}`);
-                            setPropItems(items);
+                          onCreateProposalFromTeeth={(items, stages) => {
+                            setPlanPrefill({
+                              title: `Plano odontológico · ${patient?.name || "Paciente"}`,
+                              stages,
+                              items,
+                              nonce: Date.now(),
+                            });
                             setTab("propostas");
-                            setFeedback({ kind: "ok", msg: `${items.length} procedimento(s) enviados para Planos. Revise os valores e salve.` });
+                            setFeedback({ kind: "ok", msg: `${items.length} procedimento(s) enviados para Planos, separados em ${stages.length} etapa(s). Confira os valores e gere o orçamento.` });
                           }}
                         />
                       )}
@@ -2369,115 +2330,18 @@ export const PatientDrawer360: React.FC<{
                   </div>
                 )}
 
-                {tab === "propostas" && canPlans && (
-                  <div className="p360-section">
-                    <form onSubmit={handleCreateProposal} className="p360-section">
-                      <div className="p360-section-head">
-                        <h3 className="p360-section-title">Novo Plano / Orçamento com Pix</h3>
-                        <button type="submit" className="btn btn-primary btn-sm">
-                          <Plus size={14} /> Gerar proposta
-                        </button>
-                      </div>
-                      <div className="p360-form-grid">
-                        <div className="p360-span-2">
-                          <label className="field-label">Título do plano</label>
-                          <input
-                            className="input"
-                            placeholder="Ex: Protocolo Longevidade 90 dias"
-                            value={propTitle}
-                            onChange={(e) => setPropTitle(e.target.value)}
-                          />
-                        </div>
-                      </div>
-                      {propItems.map((it, idx) => (
-                        <div key={idx} className="p360-prop-item-row">
-                          <input
-                            className="input"
-                            placeholder="Procedimento / etapa"
-                            value={it.title}
-                            onChange={(e) => {
-                              const next = [...propItems];
-                              next[idx] = { ...it, title: e.target.value };
-                              setPropItems(next);
-                            }}
-                          />
-                          <input
-                            type="number"
-                            min={1}
-                            className="input mono"
-                            value={it.qty}
-                            onChange={(e) => {
-                              const next = [...propItems];
-                              next[idx] = { ...it, qty: Number(e.target.value) || 1 };
-                              setPropItems(next);
-                            }}
-                          />
-                          <input
-                            className="input mono"
-                            placeholder="Valor R$"
-                            value={it.unitReais}
-                            onChange={(e) => {
-                              const next = [...propItems];
-                              next[idx] = { ...it, unitReais: e.target.value };
-                              setPropItems(next);
-                            }}
-                          />
-                          {propItems.length > 1 && (
-                            <button
-                              type="button"
-                              className="pulso-icon-btn"
-                              onClick={() => setPropItems(propItems.filter((_, i) => i !== idx))}
-                            >
-                              <Trash2 size={14} />
-                            </button>
-                          )}
-                        </div>
-                      ))}
-                      <button
-                        type="button"
-                        className="btn btn-secondary btn-sm"
-                        style={{ alignSelf: "flex-start" }}
-                        onClick={() =>
-                          setPropItems([...propItems, { title: "", qty: 1, unitReais: "" }])
-                        }
-                      >
-                        <Plus size={13} /> Adicionar item
-                      </button>
-                    </form>
-
-                    <div className="p360-list" style={{ marginTop: 16 }}>
-                      {(data?.proposals || []).length === 0 ? (
-                        <div style={{ color: "var(--tinta-2)", padding: 12 }}>
-                          Nenhum orçamento enviado para este paciente.
-                        </div>
-                      ) : (
-                        (data?.proposals || []).map((pr) => (
-                          <div key={pr.id} className="p360-list-row">
-                            <div className="p360-row-top">
-                              <div>
-                                <strong>{pr.title}</strong>
-                                <div style={{ fontSize: 12, color: "var(--tinta-2)" }}>
-                                  {formatDateBr(pr.createdAt)} ·{" "}
-                                  <span className="mono">{formatCurrency(pr.totalCents)}</span>
-                                </div>
-                              </div>
-                              <div className="p360-inline-actions">
-                                <span className="badge badge-neutral">{pr.status}</span>
-                                <button
-                                  type="button"
-                                  className="btn btn-secondary btn-sm"
-                                  onClick={() => copyProposalLink(pr.token)}
-                                >
-                                  {copiedToken === pr.token ? <Check size={13} /> : <Copy size={13} />}
-                                  {copiedToken === pr.token ? "Copiado" : "Link /p/"}
-                                </button>
-                              </div>
-                            </div>
-                          </div>
-                        ))
-                      )}
-                    </div>
-                  </div>
+                {tab === "propostas" && canPlans && patient && (
+                  <PlanoTratamento
+                    patientId={patient.id}
+                    patientName={patient.name || ""}
+                    proposals={data?.proposals || []}
+                    prefill={planPrefill}
+                    onReload={async () => {
+                      await loadPatient();
+                      onChanged();
+                    }}
+                    onFeedback={setFeedback}
+                  />
                 )}
 
                 {tab === "financeiro" && canMoney && (

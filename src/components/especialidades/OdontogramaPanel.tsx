@@ -46,6 +46,29 @@ const PROC_SUGGESTIONS: Record<ToothStatus, string> = {
   ausente: "Avaliação protética / implante",
 };
 
+/*
+ * Etapa sugerida para cada achado ao montar o plano de tratamento. Suposição clínica
+ * comum (dor e infecção primeiro, depois restaurações, depois reabilitação); o dentista
+ * pode trocar a etapa de qualquer item na aba Planos.
+ */
+const PLAN_STAGES = [
+  { key: "urgencia", title: "Urgência e controle de infecção" },
+  { key: "restauradora", title: "Restaurações" },
+  { key: "reabilitacao", title: "Reabilitação e prótese" },
+];
+const STAGE_FOR_STATUS: Record<ToothStatus, string> = {
+  higido: "restauradora",
+  carie: "restauradora",
+  restaurado: "restauradora",
+  canal: "urgencia",
+  extracao: "urgencia",
+  implante: "reabilitacao",
+  protese: "reabilitacao",
+  ausente: "reabilitacao",
+};
+
+export type PlanItemFromTeeth = { title: string; qty: number; unitReais: string; tooth: string; faces: string[]; stage: string };
+
 const ToothSvg: React.FC<{ entry?: ToothEntry; selected: boolean }> = ({ entry, selected }) => {
   const status = entry?.status || "higido";
   const color = TOOTH_STATUS_META[status]?.color || "#94a3b8";
@@ -82,7 +105,7 @@ export const OdontogramaPanel: React.FC<{
   value: OdontoData;
   onChange: (next: OdontoData) => void;
   historyTeeth?: Record<string, ToothEntry>;
-  onCreateProposalFromTeeth?: (items: Array<{ title: string; qty: number; unitReais: string }>) => void;
+  onCreateProposalFromTeeth?: (items: PlanItemFromTeeth[], stages: Array<{ key: string; title: string }>) => void;
 }> = ({ value, onChange, historyTeeth, onCreateProposalFromTeeth }) => {
   const dentition = value.dentition || "permanente";
   const teeth = value.teeth || {};
@@ -136,14 +159,20 @@ export const OdontogramaPanel: React.FC<{
 
   const handleSendToProposal = () => {
     if (!onCreateProposalFromTeeth) return;
-    const items = markedList
+    const items: PlanItemFromTeeth[] = markedList
       .filter(([, t]) => t.procedure || t.status !== "ausente")
       .map(([num, t]) => ({
-        title: `Dente ${num} — ${t.procedure || PROC_SUGGESTIONS[t.status] || TOOTH_STATUS_META[t.status].label}`,
+        title: t.procedure || PROC_SUGGESTIONS[t.status] || TOOTH_STATUS_META[t.status].label,
         qty: 1,
         unitReais: t.priceReais || "",
-      }));
-    if (items.length > 0) onCreateProposalFromTeeth(items);
+        tooth: num,
+        faces: t.faces || [],
+        stage: STAGE_FOR_STATUS[t.status] || "restauradora",
+      }))
+      .sort((a, b) => PLAN_STAGES.findIndex((s) => s.key === a.stage) - PLAN_STAGES.findIndex((s) => s.key === b.stage) || Number(a.tooth) - Number(b.tooth));
+    if (items.length === 0) return;
+    const stages = PLAN_STAGES.filter((s) => items.some((it) => it.stage === s.key));
+    onCreateProposalFromTeeth(items, stages);
   };
 
   const renderQuadrant = (nums: string[]) => (

@@ -27,6 +27,7 @@ import {
   type PublicProposalResponse,
 } from "../lib/api";
 import { navigate } from "../lib/router";
+import "../styles/plano-tratamento.css";
 
 interface ProposalPageProps {
   token: string;
@@ -234,7 +235,15 @@ export const ProposalPage: React.FC<ProposalPageProps> = ({ token }) => {
   const discountPct = hasDiscount
     ? Math.round((proposal.discountCents / proposal.totalCents) * 100)
     : 0;
-  const pixDueCents = proposal.depositCents > 0 ? proposal.depositCents : proposal.finalCents;
+  // Valor do Pix vem do servidor: a entrada ou, sem entrada, a 1ª parcela que vence no dia.
+  const pixDueCents = activePix?.amountCents ?? 0;
+  const schedule = proposal.paymentSchedule || [];
+  const stages = proposal.stages && proposal.stages.length ? proposal.stages : [{ key: "", title: "" }];
+  const stageKeys = new Set(stages.map((s) => s.key));
+  const stageOf = (it: PublicProposalItem) => (it.stage && stageKeys.has(it.stage) ? it.stage : stages[0].key);
+  const itemsByStage = stages.map((st) => ({ stage: st, items: proposal.items.filter((it) => stageOf(it) === st.key) }));
+  const showStages = stages.length > 1;
+  const dueBr = (iso: string) => iso.split("-").reverse().join("/");
 
   return (
     <div className="cl cl-pt" data-palette={palette}>
@@ -316,8 +325,16 @@ export const ProposalPage: React.FC<ProposalPageProps> = ({ token }) => {
                 <span className="cl-pt-sec-num">{proposal.items.length} itens</span>
               </div>
 
+              {itemsByStage.map(({ stage, items: stageItems }, si) => stageItems.length === 0 ? null : (
+              <div key={stage.key || si} className="cl-pt-stage">
+              {showStages && (
+                <div className="cl-pt-stage-head">
+                  <span className="cl-pt-stage-num">{si + 1}</span>
+                  <span>{stage.title}</span>
+                </div>
+              )}
               <div className="cl-pt-stack">
-                {proposal.items.map((item, idx) => {
+                {stageItems.map((item, idx) => {
                   const vals = resolveItemCents(item);
                   return (
                     <div key={`${item.name}-${idx}`} className="cl-pt-stack-item">
@@ -325,7 +342,11 @@ export const ProposalPage: React.FC<ProposalPageProps> = ({ token }) => {
                         <Check size={15} strokeWidth={2.6} />
                       </span>
                       <div style={{ minWidth: 0 }}>
-                        <div className="cl-pt-stack-name">{item.name}</div>
+                        <div className="cl-pt-stack-name">
+                          {item.tooth ? <span className="cl-pt-tooth">Dente {item.tooth}</span> : null}
+                          {item.name}
+                          {isAccepted && item.status === "done" ? <span className="cl-pt-item-done">Concluído</span> : null}
+                        </div>
                         {item.description && (
                           <div className="cl-pt-stack-desc">{item.description}</div>
                         )}
@@ -342,12 +363,14 @@ export const ProposalPage: React.FC<ProposalPageProps> = ({ token }) => {
                   );
                 })}
               </div>
+              </div>
+              ))}
 
               <hr className="cl-pt-divider" />
 
               <div className="cl-pt-meta-list">
                 <div className="cl-pt-meta-item">
-                  <span className="cl-pt-meta-label">Soma das etapas avulsas</span>
+                  <span className="cl-pt-meta-label">Soma dos procedimentos</span>
                   <span className="cl-pt-meta-val mono">
                     {formatCurrency(proposal.totalCents)}
                   </span>
@@ -464,6 +487,21 @@ export const ProposalPage: React.FC<ProposalPageProps> = ({ token }) => {
                     Entrada no Pix: {formatCurrency(proposal.depositCents)} (abatida do total)
                   </p>
                 )}
+
+                {schedule.length > 1 && (
+                  <ul className="cl-pt-schedule" aria-label="Datas e valores do pagamento">
+                    {schedule.map((p, i) => (
+                      <li key={i}>
+                        <span>
+                          {p.kind === "entrada" ? "Entrada" : p.of && p.of > 1 ? `${p.number}ª parcela` : "Saldo"}
+                          <small>{isAccepted ? "" : i === 0 && p.kind === "entrada" ? " · no aceite" : ""}</small>
+                        </span>
+                        <span className="mono">{isAccepted || p.kind !== "entrada" ? dueBr(p.dueDate) : ""}</span>
+                        <span className="mono">{formatCurrency(p.amountCents)}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
               </div>
 
               {!isAccepted ? (
@@ -479,7 +517,7 @@ export const ProposalPage: React.FC<ProposalPageProps> = ({ token }) => {
                     <CheckCircle2 size={19} />
                   )}
                   <span>
-                    {proposal.depositCents > 0
+                    {data.pix && proposal.depositCents > 0
                       ? "Aceitar plano e gerar Pix de entrada"
                       : "Aceitar plano de tratamento"}
                   </span>
@@ -502,7 +540,7 @@ export const ProposalPage: React.FC<ProposalPageProps> = ({ token }) => {
                   <span>
                     Plano aceito
                     {proposal.acceptedAt
-                      ? ` em ${formatDateBr(proposal.acceptedAt)} às ${formatTimeBr(proposal.acceptedAt)}`
+                      ? ` em ${new Date(proposal.acceptedAt).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo", dateStyle: "short", timeStyle: "short" }).replace(", ", " às ")}`
                       : ""}
                     .
                   </span>
@@ -514,8 +552,7 @@ export const ProposalPage: React.FC<ProposalPageProps> = ({ token }) => {
                   className="cl-pt-price-install"
                   style={{ margin: 0, fontSize: "var(--fs-xs)", textAlign: "center" }}
                 >
-                  Condição válida até {formatDateBr(proposal.validUntil)}. Ao aceitar, seu
-                  cronograma é reservado automaticamente.
+                  Condição válida até {formatDateBr(proposal.validUntil)}.
                 </p>
               )}
             </section>
@@ -533,7 +570,7 @@ export const ProposalPage: React.FC<ProposalPageProps> = ({ token }) => {
                 >
                   <div>
                     <p className="cl-pt-eyebrow">
-                      {proposal.depositCents > 0 ? "Entrada via Pix" : "Pagamento via Pix"}
+                      {proposal.depositCents > 0 ? "Entrada via Pix" : schedule.length > 1 ? "1ª parcela via Pix" : "Pagamento via Pix"}
                     </p>
                     <h2 className="cl-pt-sec-title mono">{formatCurrency(pixDueCents)}</h2>
                   </div>
