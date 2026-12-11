@@ -20,6 +20,7 @@ import {
   reajustarCentavos,
 } from "../server/odonto-procedimentos.mjs";
 import { celulaCsv, centavosParaCsv } from "../server/routes-odonto.mjs";
+import { formatPrecoBr, parsePrecoBr } from "../src/lib/preco-br.mjs";
 
 let passed = 0;
 let failed = 0;
@@ -187,6 +188,33 @@ await test("CSV: valor com vírgula e 2 casas, célula protegida contra fórmula
   assert.equal(celulaCsv("Restauração"), "Restauração");
 });
 
+await test("Preço digitado na tela: formato brasileiro vira centavos exatos; ambíguo é recusado", () => {
+  const ok = {
+    "250": 25000,
+    "250,5": 25050,
+    "250,00": 25000,
+    "0,99": 99,
+    "0,05": 5,
+    "1.250,00": 125000,
+    "1.250": 125000,
+    "12.500": 1250000,
+    "1.000.000,00": 100000000,
+    "R$ 1.250,90": 125090,
+    " 89,90 ": 8990,
+    "1250.50": 125050,
+    "19.99": 1999,
+    "0": 0,
+  };
+  for (const [txt, cents] of Object.entries(ok)) assert.equal(parsePrecoBr(txt), cents, txt);
+  for (const bad of ["", "  ", "abc", "-5", "1,2,3", "12.34.5", "1.25,00", "1,234", "0.500", "1.2345", "12,", ",5", "1e3", "1234567890"]) {
+    assert.equal(parsePrecoBr(bad), null, `recusa ${JSON.stringify(bad)}`);
+  }
+  assert.equal(formatPrecoBr(125000), "1.250,00");
+  assert.equal(formatPrecoBr(5), "0,05");
+  assert.equal(formatPrecoBr(100000000), "1.000.000,00");
+  for (let c = 0; c < 300000; c += 7) assert.equal(parsePrecoBr(formatPrecoBr(c)), c, `ida e volta ${c}`);
+});
+
 // ---------------------------------------------------------------- HTTP
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "pulso-odonto-"));
 process.env.PULSO_SECRET_KEY_FILE = path.join(tmp, ".secret.key");
@@ -346,7 +374,19 @@ try {
     assert.equal(prev.json.totalDepoisCents, prev.json.itens.reduce((a, i) => a + i.depoisCents, 0));
     for (const a of ativos) assert.equal(db.prepare("SELECT price_cents FROM services WHERE id = ?").get(a.id).price_cents, a.price_cents, "prévia não grava");
 
-    const ap = await http("/api/admin/studio/services/reajuste", { ...G, method: "POST", body: { percent: "7,5", arredondar: "centavo", aplicar: true } });
+    const stale = await http("/api/admin/studio/services/reajuste", {
+      ...G,
+      method: "POST",
+      body: { percent: "7,5", arredondar: "centavo", aplicar: true, esperado: { quantidade: prev.json.quantidade, totalAntesCents: prev.json.totalAntesCents, totalDepoisCents: prev.json.totalDepoisCents + 1 } },
+    });
+    assert.equal(stale.status, 409, "prévia diferente do que seria gravado: não aplica");
+    assert.equal(stale.json.code, "PREVIEW_STALE");
+    for (const a of ativos) assert.equal(db.prepare("SELECT price_cents FROM services WHERE id = ?").get(a.id).price_cents, a.price_cents, "409 não grava");
+    const ap = await http("/api/admin/studio/services/reajuste", {
+      ...G,
+      method: "POST",
+      body: { percent: "7,5", arredondar: "centavo", aplicar: true, esperado: { quantidade: prev.json.quantidade, totalAntesCents: prev.json.totalAntesCents, totalDepoisCents: prev.json.totalDepoisCents } },
+    });
     assert.equal(ap.status, 200);
     assert.equal(ap.json.aplicado, true);
     for (const it of prev.json.itens) {

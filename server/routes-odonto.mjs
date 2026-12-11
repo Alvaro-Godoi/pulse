@@ -197,6 +197,11 @@ export function createOdontoRouter(db) {
     };
     if (body.aplicar !== true) return res.json(resumo);
     if (itens.length === 0) return res.status(400).json({ error: "Nenhum serviço ativo para reajustar.", code: "EMPTY" });
+    // A tela manda o que mostrou na prévia; se a tabela mudou nesse meio-tempo, não aplica às cegas.
+    const esperado = body.esperado;
+    if (esperado && (Number(esperado.quantidade) !== itens.length || Number(esperado.totalDepoisCents) !== totalDepois || Number(esperado.totalAntesCents) !== totalAntes)) {
+      return res.status(409).json({ error: "A tabela mudou desde a prévia. Veja a prévia de novo antes de aplicar.", code: "PREVIEW_STALE" });
+    }
 
     const upd = db.prepare("UPDATE services SET price_cents = ?, deposit_cents = ? WHERE id = ? AND clinic_id = ?");
     db.exec("BEGIN");
