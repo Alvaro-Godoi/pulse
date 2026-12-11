@@ -31,11 +31,13 @@ import {
   FileCheck2,
   FileSignature,
   Sparkles,
+  Repeat,
 } from "lucide-react";
 import { api, type AuthUser, type ClinicBrief } from "../lib/api";
 import { SPACES, type Access } from "../lib/spaces";
 import { adminPathFor, navigate, type AdminSection } from "../lib/router";
 import { PulsoLogo } from "./PulsoLogo";
+import { odontoApi } from "../lib/api-odonto";
 
 export interface AdminShellBadges {
   riskCount?: number;
@@ -116,6 +118,13 @@ const ALL_NAV_ITEMS: NavDef[] = [
     shortDesc: "Anti-no-show, orçamentos parados e retornos",
     group: "pacientes",
     icon: Radar,
+  },
+  {
+    id: "retornos",
+    label: "Retornos",
+    shortDesc: "Quem precisa voltar para revisão e limpeza",
+    group: "pacientes",
+    icon: Repeat,
   },
   {
     id: "financeiro",
@@ -251,11 +260,34 @@ export const AdminShell: React.FC<AdminShellProps> = ({
   const tvOk = space === "gestao" || space === "recepcao";
   const quemAtende = space === "profissional" || space === "enfermagem";
   // Fora da gestao, o menu segue a ordem do espaco (o que a equipe mais usa vem primeiro).
+  // Módulos que a clínica escondeu do menu (Configurações > Módulos do menu). Só some do menu; nada é apagado.
+  const [hiddenSections, setHiddenSections] = useState<string[]>([]);
+  useEffect(() => {
+    let alive = true;
+    const load = () =>
+      odontoApi
+        .config()
+        .then((r) => alive && setHiddenSections(r.config.hiddenSections || []))
+        .catch(() => alive && setHiddenSections([]));
+    void load();
+    const onChange = (e: Event) => {
+      const detail = (e as CustomEvent<{ hiddenSections?: string[] }>).detail;
+      if (detail?.hiddenSections) setHiddenSections(detail.hiddenSections);
+      else void load();
+    };
+    window.addEventListener("pulso:modulos", onChange);
+    return () => {
+      alive = false;
+      window.removeEventListener("pulso:modulos", onChange);
+    };
+  }, [clinic?.id]);
   const NAV_ITEMS = (
     space === "gestao"
       ? ALL_NAV_ITEMS.filter((i) => spaceDef.sections.includes(i.id))
       : spaceDef.sections.map((id) => ALL_NAV_ITEMS.find((i) => i.id === id)).filter((i): i is NavDef => Boolean(i))
-  ).map((i) => (quemAtende && i.id === "agenda" ? { ...i, label: space === "profissional" ? "Minha agenda" : "Agenda do dia" } : i));
+  )
+    .filter((i) => !hiddenSections.includes(i.id) || i.id === section)
+    .map((i) => (quemAtende && i.id === "agenda" ? { ...i, label: space === "profissional" ? "Minha agenda" : "Agenda do dia" } : i));
   const [mini, setMini] = useState<boolean>(() => {
     try {
       return window.localStorage.getItem(MINI_STORAGE_KEY) === "1";

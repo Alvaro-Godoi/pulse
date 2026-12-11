@@ -4,6 +4,7 @@ import html2pdf from "html2pdf.js";
 import { api } from "../lib/api";
 import { bodyMarkSummary, type BodyMark } from "./BodyMap";
 import { SPECIALTIES, summarizeSpecialtyLines, type SpecialtyData, type SpecialtyKey } from "../lib/especialidades";
+import { ATESTADO_ODONTO_BASE_LEGAL, ORIENTACOES_ODONTO } from "../lib/receitas-odonto.mjs";
 import "../styles/documento-clinico.css";
 
 export type DocKind = "receita" | "atestado" | "guia" | "relatorio";
@@ -120,6 +121,8 @@ export const DocumentoClinico: React.FC<{
   onClose: () => void;
 }> = ({ kind, note, clinic, patient, onClose }) => {
   const atendido = useMemo(() => new Date(note.createdAt), [note.createdAt]);
+  // Documento de cirurgião-dentista: base legal do atestado e orientações prontas de pós-operatório.
+  const isOdonto = note.specialtyKey === "odontologia" || /dentist|odont|\bCRO\b/i.test(`${note.professionalRole || ""} ${note.professionalRegistry || ""}`);
   const idade = idadeDe(patient.birthDate);
 
   // Atestado
@@ -348,7 +351,7 @@ export const DocumentoClinico: React.FC<{
                   <input type="checkbox" checked={comCid} onChange={(e) => setComCid(e.target.checked)} />
                   <span>
                     Pôr o CID ({note.cidCode})
-                    <small>Só com autorização do paciente (CFM 1.658/2002).</small>
+                    <small>{isOdonto ? "Só com autorização do paciente (sigilo profissional, Código de Ética Odontológica)." : "Só com autorização do paciente (CFM 1.658/2002)."}</small>
                   </span>
                 </label>
               )}
@@ -419,6 +422,26 @@ export const DocumentoClinico: React.FC<{
             </>
           )}
 
+          {isOdonto && (kind === "receita" || kind === "relatorio") && (
+            <label>
+              <span className="dc-label">Orientações prontas (odontologia)</span>
+              <select
+                className="input"
+                value=""
+                onChange={(e) => {
+                  const o = ORIENTACOES_ODONTO.find((x) => x.id === e.target.value);
+                  if (o) setObs((prev) => (prev.trim() ? `${prev.trim()}\n\n${o.titulo}:\n${o.texto}` : `${o.titulo}:\n${o.texto}`));
+                }}
+              >
+                <option value="">Escolha para acrescentar…</option>
+                {ORIENTACOES_ODONTO.map((o) => (
+                  <option key={o.id} value={o.id}>
+                    {o.titulo}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           <label>
             <span className="dc-label">{kind === "receita" ? "Orientações" : "Observação"} (opcional)</span>
             <textarea className="input" rows={3} value={obs} onChange={(e) => setObs(e.target.value)} />
@@ -526,6 +549,7 @@ export const DocumentoClinico: React.FC<{
                   <>
                     <p className="dc-texto">{textoAtestado}</p>
                     {tipo === "afastamento" && comCid && cid && <p className="dc-texto">CID-10: {cid}, informado com autorização do paciente.</p>}
+                    {isOdonto && <p className="dc-mini">{ATESTADO_ODONTO_BASE_LEGAL}</p>}
                   </>
                 )}
 
