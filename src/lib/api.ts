@@ -650,6 +650,10 @@ export interface PublicTriageSubmitResponse {
 
 export interface PublicProposalItem {
   name: string;
+  stage?: string;
+  tooth?: string;
+  faces?: string[];
+  status?: "pending" | "in_progress" | "done";
   description?: string;
   qty?: number;
   unit_cents?: number;
@@ -666,6 +670,11 @@ export interface PublicProposalResponse {
     title: string;
     summary: string;
     items: PublicProposalItem[];
+    stages?: Array<{ key: string; title: string }>;
+    installmentsCount?: number;
+    paymentMethod?: string;
+    paymentSchedule?: Array<{ kind: "entrada" | "parcela"; number: number; of?: number; amountCents: number; dueDate: string }>;
+    treatmentStatus?: string;
     totalCents: number;
     discountCents: number;
     finalCents: number;
@@ -2464,6 +2473,11 @@ export const api = {
         method: "PATCH",
         body,
       }),
+    setProposalItemStatus: (id: string, index: number, status: "pending" | "in_progress" | "done") =>
+      request<Record<string, unknown>>(
+        `/api/admin/proposals/${encodeURIComponent(id)}/items/${index}`,
+        { method: "PATCH", body: { status } },
+      ),
   },
 
   /* ---------- GROWTH (RADAR, FINANCEIRO, ESTUDIO, AGENCIA, API KEYS, WEBHOOKS) ---------- */

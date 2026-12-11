@@ -4703,11 +4703,9 @@ export function createAdminRouter(db) {
         return res.status(400).json({ error: "Data da 1ª parcela inválida.", code: "INVALID_DATE" });
       }
       const paymentMethod = PAYMENT_METHODS.includes(body.paymentMethod) ? body.paymentMethod : "pix";
+      // Sem texto da clínica, o parcelamento mostrado é a conta real (nada de condição inventada).
       const installmentsLabel = String(
-        body.installmentsLabel ||
-          (body.installments !== undefined || body.installmentsCount !== undefined
-            ? installmentsLabelOf({ finalCents, depositCents, installments: installmentsCount })
-            : "Ate 6x sem juros ou 10% a vista no Pix"),
+        body.installmentsLabel || installmentsLabelOf({ finalCents, depositCents, installments: installmentsCount }),
       ).trim().slice(0, 180);
 
       let professionalId = null;
@@ -4767,7 +4765,8 @@ export function createAdminRouter(db) {
         finalCents,
         depositCents,
         installmentsLabel,
-        String(body.guaranteeText || "Acompanhamento de retorno incluso por 90 dias.").trim().slice(0, 400),
+        // Garantia só aparece se a clínica escrever uma (antes vinha um texto pronto).
+        String(body.guaranteeText ?? "").trim().slice(0, 400),
         status,
         pixTxid,
         pixPayload,

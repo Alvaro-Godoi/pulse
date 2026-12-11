@@ -1617,7 +1617,7 @@ export function createPublicRouter(db) {
             }
           : null,
         message: pix
-          ? "Proposta aceita! Use o QR Code Pix abaixo para liberar seu cronograma."
+          ? "Proposta aceita! Use o QR Code Pix abaixo para pagar."
           : "Proposta aceita! A clínica vai combinar o pagamento com você.",
       });
     } catch (err) {
