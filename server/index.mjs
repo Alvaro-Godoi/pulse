@@ -20,6 +20,7 @@ import { createWhatsAppService } from "./whatsapp.mjs";
 import { createAiService } from "./ai.mjs";
 import { createAtendimentoService } from "./atendimento.mjs";
 import { seedDatabase } from "./seed.mjs";
+import { applyDentalDemo } from "./demo-odonto.mjs";
 import { isProduction } from "./security.mjs";
 import { createPrimeiroAcessoRouter, ensurePrimeiroAcessoSchema } from "./primeiro-acesso.mjs";
 import {
@@ -54,6 +55,8 @@ export function createApp({
   if (autoSeed) {
     // A clinica de exemplo sempre e criada; o login demo (senha publica) so no modo demo.
     seedDatabase(db, { withDemoUser: isDemoEnabled() });
+    // Versão de teste para dentistas: a clínica de exemplo vira odontológica (PULSO_DEMO_ODONTO=1).
+    if (applyDentalDemo(db) && !silent) console.log("[pulso] Demo odontológica pronta: Clínica Sorriso Vivo (dados fictícios).");
   }
   backfillClinicMembers(db);
   ensurePrimeiroAcessoSchema(db);

@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import { ensureDemoDay } from "./demo-day.mjs";
+import { isDentalDemo } from "./demo-odonto.mjs";
 import express from "express";
 import {
   getDummyPasswordHash,
@@ -734,7 +735,9 @@ export function createAuthRouter(db, { rateLimiter = createRateLimiter() } = {})
       // Pessoas da equipe demo que dá para "ser" no login (só com a clínica demo).
       demoRoles:
         isDemoEnabled() && demoUser && db.prepare("SELECT 1 FROM clinics WHERE id = ?").get(DEMO_CLINIC_ID)
-          ? ["gestao", ...Object.keys(DEMO_TEAM)]
+          ? isDentalDemo()
+            ? ["gestao", "recepcao", "dentista"]
+            : ["gestao", ...Object.keys(DEMO_TEAM)]
           : [],
     };
   }

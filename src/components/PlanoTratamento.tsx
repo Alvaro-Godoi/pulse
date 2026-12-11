@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Check,
   CheckCircle2,
@@ -205,7 +205,35 @@ export const PlanoTratamento: React.FC<{
     const st = prefill.stages.length ? prefill.stages : DEFAULT_STAGES;
     setStages(st);
     setItems(prefill.items.length ? prefill.items.map((it) => ({ ...it, stage: it.stage || st[0].key })) : [emptyItem(st[0].key)]);
+    // Item sem preço: usa o preço da tabela de procedimentos quando o nome é igual ao de um
+    // procedimento ativo. Sem acesso à tabela (ex.: perfil só de consultório), fica como veio.
+    if (!prefill.items.some((it) => !String(it.unitReais || "").trim())) return;
+    const nonce = prefill.nonce;
+    const norm = (s: string) => s.trim().toLocaleLowerCase("pt-BR").replace(/\s+/g, " ");
+    api.growth
+      .listServices()
+      .then((res: Record<string, unknown>) => {
+        const list = Array.isArray((res as { services?: unknown }).services)
+          ? ((res as { services: Array<{ name?: string; priceCents?: number; active?: boolean }> }).services)
+          : [];
+        const price = new Map<string, number>();
+        for (const s of list) {
+          if (s.active && s.name && Number(s.priceCents) > 0 && !price.has(norm(s.name))) price.set(norm(s.name), Number(s.priceCents));
+        }
+        if (price.size === 0) return;
+        setItems((cur) => {
+          if (prefillNonceRef.current !== nonce) return cur;
+          return cur.map((it) => {
+            if (String(it.unitReais || "").trim()) return it;
+            const cents = price.get(norm(it.title));
+            return cents ? { ...it, unitReais: (cents / 100).toFixed(2).replace(".", ",") } : it;
+          });
+        });
+      })
+      .catch(() => {});
   }, [prefill?.nonce]);
+  const prefillNonceRef = useRef<number | undefined>(undefined);
+  prefillNonceRef.current = prefill?.nonce;
 
   const subtotalCents = useMemo(
     () => items.reduce((n, it) => n + (it.title.trim() ? Math.max(1, Math.round(Number(it.qty) || 1)) * reaisToCents(it.unitReais) : 0), 0),

@@ -8,6 +8,7 @@
 import { makeId } from "./db.mjs";
 import { ensureProblemSchema } from "./problemas.mjs";
 import { getSaoPauloTodayDateStr, toSaoPauloIso } from "./routes-public.mjs";
+import { DENTAL_DAY_PLAN, isDentalDemo } from "./demo-odonto.mjs";
 
 const DEMO_CLINIC_ID = "cli_helena";
 
@@ -70,8 +71,10 @@ function ensureDemoProblems(db, now) {
 
 export function ensureDemoDay(db, now = new Date()) {
   if (!db.prepare("SELECT 1 FROM clinics WHERE id = ?").get(DEMO_CLINIC_ID)) return 0;
+  const dental = isDentalDemo();
   try {
-    ensureDemoProblems(db, now);
+    // Na demo odontológica não entram os problemas médicos (hipertensão, anemia...).
+    if (!dental) ensureDemoProblems(db, now);
   } catch {
     /* extra da demo */
   }
@@ -99,9 +102,11 @@ export function ensureDemoDay(db, now = new Date()) {
     VALUES (?, ?, ?, ?, ?, 'consultation', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'site', ?, ?)
   `);
   let n = 0;
-  PLAN.forEach(([offset, profId, patId, kind, complaint], i) => {
+  const byKey = new Map(services.filter((s) => s.catalog_key).map((s) => [s.catalog_key, s]));
+  const plan = dental ? DENTAL_DAY_PLAN : PLAN;
+  plan.forEach(([offset, profId, patId, kind, complaint, svcKey], i) => {
     if (!profs.has(profId) || !patients.has(patId)) return;
-    const svc = services[i % services.length];
+    const svc = (svcKey && byKey.get(svcKey)) || services[i % services.length];
     const start = new Date(base + offset * 60000);
     if (start.getTime() < startOfDay) return;
     start.setSeconds(0, 0);
@@ -144,6 +149,7 @@ export function ensureDemoDay(db, now = new Date()) {
     n += 1;
   });
   // Com escuta da enfermagem ligada, a enfermagem tem fila para ver.
-  if (n > 0) db.prepare("UPDATE clinics SET escuta_inicial = 1 WHERE id = ?").run(DEMO_CLINIC_ID);
+  // (Na demo odontológica não há enfermagem: a escuta inicial fica desligada.)
+  if (n > 0 && !dental) db.prepare("UPDATE clinics SET escuta_inicial = 1 WHERE id = ?").run(DEMO_CLINIC_ID);
   return n;
 }
