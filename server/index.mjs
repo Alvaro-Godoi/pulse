@@ -12,7 +12,7 @@ import { createOdontoRouter } from "./odonto-clinico.mjs";
 import { backfillClinicMembers, getDb, openDatabase } from "./db.mjs";
 import { createAdminRouter } from "./routes-admin.mjs";
 import { createGrowthAdminRouter, createPublicApiV1Router } from "./routes-growth.mjs";
-import { createOdontoRouter } from "./routes-odonto.mjs";
+import { createOdontoRouter as createOdontoTabelaRouter } from "./routes-odonto.mjs";
 import { createPublicRouter } from "./routes-public.mjs";
 import { createSusAdminRouter } from "./routes-sus.mjs";
 import { createWhatsAppAdminRouter, createWhatsAppWebhookRouter } from "./routes-whatsapp.mjs";
@@ -120,7 +120,7 @@ export function createApp({
   app.use("/api/admin/primeiro-acesso", createPrimeiroAcessoRouter(db));
   app.use("/api/admin/whatsapp", createWhatsAppAdminRouter(db, wa, ai, team));
   app.use("/api/admin", createAdminRouter(db));
-  app.use("/api/admin", createOdontoRouter(db));
+  app.use("/api/admin", createOdontoTabelaRouter(db));
   app.use("/api/admin", createGrowthAdminRouter(db));
   app.use("/api/admin", createGestaoRouter(db));
   app.use("/api/admin/midia", createMidiaRouter(db, { midiaDir }));
