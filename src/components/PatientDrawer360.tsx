@@ -52,8 +52,8 @@ import {
   type OdontoData,
   type SpecialtyData,
   type SpecialtyKey,
-  type ToothEntry,
 } from "../lib/especialidades";
+import { anamneseHasContent, todayIso } from "../lib/odonto.mjs";
 import { accessesOf, canSeeClinical } from "../lib/spaces";
 import { SigtapPicker } from "./SigtapPicker";
 import { CidPicker } from "./CidPicker";
@@ -434,6 +434,23 @@ export const PatientDrawer360: React.FC<{
       );
       setSpecialtyKey(detected);
       setActiveCbo(activeProf?.cboCode || SPECIALTIES[detected].cboDefault);
+      if (detected === "odontologia") {
+        // A anamnese vale para o paciente, não só para a consulta: traz a última
+        // preenchida (sem os sinais do dia) e pede revisão com o paciente.
+        const lastAnam = (res.notes || []).find(
+          (n) => n.specialtyKey === "odontologia" && anamneseHasContent((n.specialtyData as OdontoData | undefined)?.anamnese as Record<string, unknown> | undefined),
+        );
+        const lastOd = lastAnam?.specialtyData as OdontoData | undefined;
+        if (lastAnam && lastOd?.anamnese) {
+          const { paSistolica: _ps, paDiastolica: _pd, glicemia: _gl, revisadaEm: _rv, origem: _or, ...persist } = lastOd.anamnese;
+          const fromDate = todayIso(new Date(lastAnam.encounterAt || lastAnam.createdAt));
+          setSpecialtyData((prev) =>
+            Object.keys(prev).length
+              ? prev
+              : { dentition: lastOd.dentition || "permanente", anamnese: { ...persist, origem: fromDate } },
+          );
+        }
+      }
       if (detected === "fisioterapia") {
         const lastFisio = (res.notes || []).find((n) => n.specialtyKey === "fisioterapia")?.specialtyData as FisioData | undefined;
         if (lastFisio?.sessaoAtual) {
@@ -589,6 +606,29 @@ export const PatientDrawer360: React.FC<{
     }, 220);
     return () => window.clearTimeout(timer);
   }, [ciap2Query]);
+
+  // A gaveta continua montada ao trocar de paciente: limpa a evolução em
+  // andamento para que dentes, anamnese e SOAP de um paciente não apareçam no outro.
+  const lastPatientRef = useRef(patientId);
+  useEffect(() => {
+    if (lastPatientRef.current === patientId) return;
+    lastPatientRef.current = patientId;
+    setSoap((s) => ({ ...s, subjective: "", objective: "", assessment: "", plan: "" }));
+    setEncounterAt("");
+    setEncounterModality("");
+    setTelemedicineAcknowledged(false);
+    setSelectedCid(null);
+    setSelectedCiap2(null);
+    setSelectedSigtap(null);
+    setCidQuery("");
+    setCiap2Query("");
+    setSigtapQuery("");
+    setRxItems([emptyRxItem()]);
+    setDcbSuggestions({});
+    setCdsOverrideReason("");
+    setBodyMarks([]);
+    setSpecialtyData({});
+  }, [patientId]);
 
   if (!patientId) return null;
 
@@ -1509,10 +1549,9 @@ export const PatientDrawer360: React.FC<{
                         <OdontogramaPanel
                           value={specialtyData as OdontoData}
                           onChange={(next) => setSpecialtyData(next)}
-                          historyTeeth={(() => {
-                            const lastOd = (data?.notes || []).find((n) => n.specialtyKey === "odontologia")?.specialtyData as OdontoData | undefined;
-                            return lastOd?.teeth as Record<string, ToothEntry> | undefined;
-                          })()}
+                          historyNotes={data?.notes}
+                          patientAllergies={hasRealAllergy ? patient?.allergies : ""}
+                          patientMedications={patient?.medications}
                           onCreateProposalFromTeeth={(items) => {
                             setPropTitle(`Plano Odontológico — ${patient?.name || "Paciente"}`);
                             setPropItems(items);

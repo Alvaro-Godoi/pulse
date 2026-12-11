@@ -52,6 +52,8 @@ const STATUS_HEX: Record<string, number> = {
   restaurado: 0x2563eb,
   canal: 0xea580c,
   extracao: 0x991b1b,
+  fratura: 0xdb2777,
+  selante: 0x0d9488,
   implante: 0x7c3aed,
   protese: 0xd97706,
   ausente: 0x94a3b8,
